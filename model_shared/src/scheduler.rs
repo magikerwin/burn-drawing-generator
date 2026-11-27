@@ -38,6 +38,31 @@ impl DDIMScheduler {
     pub fn get_alpha_cumprod(&self, step: usize) -> f32 {
         self.alphas_cumprod[step]
     }
+
+    /// Generates `num_steps + 1` monotonically decreasing normalized time fenceposts in `[0.0, 1.0]`,
+    /// starting at `1.0` (pure noise) and ending at `0.0` (clean image), so every step `i in 0..num_steps`
+    /// integrates a non-zero interval `(fenceposts[i], fenceposts[i + 1])`.
+    pub fn build_schedule_fenceposts(num_steps: usize, schedule: &str) -> Vec<f32> {
+        let n = num_steps.max(1);
+        let rho: f32 = match schedule {
+            "linear" => 1.0,
+            "quadratic" => 2.0,
+            other => other.parse::<f32>().unwrap_or(2.0),
+        };
+
+        let mut fenceposts = Vec::with_capacity(n + 1);
+        for k in 0..=n {
+            if k == 0 {
+                fenceposts.push(1.0);
+            } else if k == n {
+                fenceposts.push(0.0);
+            } else {
+                let u = 1.0 - (k as f32 / n as f32);
+                fenceposts.push(u.powf(rho));
+            }
+        }
+        fenceposts
+    }
     
     /// Forward process: Add noise to images at given timesteps
     /// x0 shape: [B, C, H, W]
@@ -177,5 +202,26 @@ mod tests {
         let prev = scheduler.step(x_t, model_output, 10, Some(9));
         let prev_vec = prev.into_data().into_vec::<f32>().unwrap();
         assert_eq!(prev_vec.len(), 784);
+    }
+
+    #[test]
+    fn test_build_schedule_fenceposts() {
+        for schedule in ["linear", "quadratic", "0.5", "3.0"] {
+            for steps in [1, 8, 16, 32] {
+                let fp = DDIMScheduler::build_schedule_fenceposts(steps, schedule);
+                assert_eq!(fp.len(), steps + 1);
+                assert!((fp[0] - 1.0).abs() < 1e-6);
+                assert!((fp[steps] - 0.0).abs() < 1e-6);
+                for i in 0..steps {
+                    assert!(
+                        fp[i] > fp[i + 1],
+                        "Non-monotonic fenceposts for schedule={} steps={}: {:?}",
+                        schedule,
+                        steps,
+                        fp
+                    );
+                }
+            }
+        }
     }
 }

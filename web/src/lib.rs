@@ -21,7 +21,7 @@ pub struct GeneratorWasm {
     scheduler: DDIMScheduler,
     x_t: Tensor<NdArray, 4>,
     class_ids: Tensor<NdArray, 1, Int>,
-    steps: Vec<usize>,
+    fenceposts: Vec<f32>,
     current_step_idx: usize,
     sampler: String,
     prediction_type: String, // "noise" or "velocity"
@@ -72,31 +72,7 @@ impl GeneratorWasm {
             &device,
         );
         let class_ids = Tensor::<NdArray, 1, Int>::from_ints([class_id as i32], &device);
-        
-        let mut steps = Vec::new();
-        if schedule == "linear" {
-            // Linear spacing: spreads steps evenly across the 0..1000 range.
-            let step_ratio = 1000 / num_steps;
-            for i in (0..num_steps).rev() {
-                steps.push(i * step_ratio);
-            }
-        } else {
-            // Parse power exponent (defaults to 2.0 for quadratic)
-            let rho: f32 = match schedule.as_str() {
-                "quadratic" => 2.0,
-                other => other.parse::<f32>().unwrap_or(2.0),
-            };
-            // Polynomial/Power spacing: concentrates steps near t=0 using exponent rho.
-            if num_steps > 1 {
-                for i in (0..num_steps).rev() {
-                    let x = i as f32 / (num_steps - 1) as f32;
-                    let t = (x.powf(rho) * 999.0).round() as usize;
-                    steps.push(t);
-                }
-            } else {
-                steps.push(0);
-            }
-        }
+        let fenceposts = DDIMScheduler::build_schedule_fenceposts(num_steps, &schedule);
         
         let prediction_type_str = prediction_type.unwrap_or_else(|| "noise".to_string());
         let prediction_type = if prediction_type_str == "velocity" {
@@ -113,7 +89,7 @@ impl GeneratorWasm {
             scheduler,
             x_t,
             class_ids,
-            steps,
+            fenceposts,
             current_step_idx: 0,
             sampler,
             prediction_type,
@@ -122,7 +98,7 @@ impl GeneratorWasm {
     }
     
     pub fn total_steps(&self) -> usize {
-        self.steps.len()
+        self.fenceposts.len().saturating_sub(1)
     }
     
     pub fn current_step(&self) -> usize {
@@ -130,7 +106,7 @@ impl GeneratorWasm {
     }
     
     pub fn is_complete(&self) -> bool {
-        self.current_step_idx >= self.steps.len()
+        self.current_step_idx >= self.total_steps()
     }
     
     pub fn get_current_pixels(&self) -> Result<Vec<f32>, JsValue> {
@@ -150,20 +126,21 @@ impl GeneratorWasm {
             return Ok(None);
         }
         
-        let t = self.steps[self.current_step_idx];
-        let prev_t = if self.current_step_idx + 1 < self.steps.len() {
-            Some(self.steps[self.current_step_idx + 1])
-        } else {
-            None
+        let n_steps = self.total_steps();
+        let i = self.current_step_idx;
+        let s_curr = self.fenceposts[i];
+        let s_next = self.fenceposts[i + 1];
+
+        let cfg_at_step = |step_idx: usize| -> f32 {
+            let progress = if n_steps > 1 {
+                step_idx as f32 / (n_steps - 1) as f32
+            } else {
+                0.0
+            };
+            1.0 + (self.cfg_scale - 1.0) * (1.0 - progress)
         };
-        
-        // Calculate dynamic step CFG scale progress
-        let progress = if self.steps.len() > 1 {
-            self.current_step_idx as f32 / (self.steps.len() - 1) as f32
-        } else {
-            0.0
-        };
-        let step_cfg = 1.0 + (self.cfg_scale - 1.0) * (1.0 - progress);
+        let step_cfg = cfg_at_step(i);
+        let next_step_cfg = cfg_at_step((i + 1).min(n_steps - 1));
         
         // Define guided forward pass closure
         let unet_forward = |x: Tensor<NdArray, 4>, t_tensor: Tensor<NdArray, 1>, current_cfg: f32| -> Tensor<NdArray, 4> {
@@ -177,69 +154,51 @@ impl GeneratorWasm {
             }
         };
         
-        let timesteps = Tensor::<NdArray, 1>::from_floats([t as f32], &self.device);
-        let out_1 = unet_forward(self.x_t.clone(), timesteps, step_cfg);
-        
         if self.prediction_type == "velocity" {
-            // --- EDUCATIONAL: FLOW MATCHING REVERSE ODE SOLVERS ---
-            // In Flow Matching, the network outputs velocity v_t = x_1 - x_0.
-            // Integrate backward from t=1.0 down to t=0.0.
-            let t_scaled = t as f32 / 1000.0;
-            let prev_t_val = prev_t.unwrap_or(0);
-            let prev_t_scaled = prev_t_val as f32 / 1000.0;
-            let dt = t_scaled - prev_t_scaled;
+            let dt = s_curr - s_next;
+            let t_unet = (s_curr * 1000.0).min(999.0);
+            let timesteps = Tensor::<NdArray, 1>::from_floats([t_unet], &self.device);
+            let out_1 = unet_forward(self.x_t.clone(), timesteps, step_cfg);
             
-            if self.sampler == "heun" && prev_t.is_some() {
-                // Heun's 2nd-order predictor-corrector method:
+            if self.sampler == "heun" && i + 1 < n_steps {
                 let x_prev_pred = self.x_t.clone() - out_1.clone().mul_scalar(dt);
-                let prev_timesteps = Tensor::<NdArray, 1>::from_floats([prev_t_val as f32], &self.device);
-                let out_2 = unet_forward(x_prev_pred, prev_timesteps, step_cfg);
+                let prev_t_unet = (s_next * 1000.0).min(999.0);
+                let prev_timesteps = Tensor::<NdArray, 1>::from_floats([prev_t_unet], &self.device);
+                let out_2 = unet_forward(x_prev_pred, prev_timesteps, next_step_cfg);
                 let v_avg = (out_1 + out_2).mul_scalar(0.5);
                 self.x_t = self.x_t.clone() - v_avg.mul_scalar(dt);
             } else {
-                // Euler 1st-order method:
                 self.x_t = self.x_t.clone() - out_1.mul_scalar(dt);
             }
         } else {
-            // --- DDPM / DDIM REVERSE PROCESS ---
-            let epsilon_1 = out_1;
+            let t = (s_curr * 999.0).round() as usize;
+            let prev_t = if i + 1 < n_steps {
+                Some((s_next * 999.0).round() as usize)
+            } else {
+                None
+            };
+            let timesteps = Tensor::<NdArray, 1>::from_floats([t as f32], &self.device);
+            let epsilon_1 = unet_forward(self.x_t.clone(), timesteps, step_cfg);
             
             if self.sampler == "heun" && prev_t.is_some() {
                 let prev_t_val = prev_t.unwrap();
-                
-                // --- EDUCATIONAL: HEUN'S 2ND-ORDER SAMPLER (PREDICTOR-CORRECTOR METHOD) ---
-                // While DDIM works as a 1st-order solver (Euler method) that takes steps along the 
-                // initial derivative (epsilon_1), Heun's method computes a 2nd-order correction step 
-                // to drastically decrease numerical approximation errors along the ODE trajectory.
-                
                 let alpha_t = self.scheduler.alphas_cumprod[t];
                 let alpha_prev = self.scheduler.alphas_cumprod[prev_t_val];
                 let beta_t = 1.0 - alpha_t;
                 let beta_prev = 1.0 - alpha_prev;
                 
-                // 1. PREDICT CLEAN x0_1:
                 let x0_1 = (self.x_t.clone() - epsilon_1.clone().mul_scalar(beta_t.sqrt()))
                     .div_scalar(alpha_t.sqrt());
-                    
-                // 2. PREDICTOR STEP (Euler Step to next state):
-                let x_prev_pred = x0_1.clone().mul_scalar(alpha_prev.sqrt()) + epsilon_1.clone().mul_scalar(beta_prev.sqrt());
-                
-                // 3. CORRECTOR STEP:
+                let x_prev_pred = x0_1.clone().mul_scalar(alpha_prev.sqrt())
+                    + epsilon_1.clone().mul_scalar(beta_prev.sqrt());
                 let prev_timesteps = Tensor::<NdArray, 1>::from_floats([prev_t_val as f32], &self.device);
-                let epsilon_2 = unet_forward(x_prev_pred.clone(), prev_timesteps, step_cfg);
-                
-                // 4. PREDICT CLEAN x0_2:
+                let epsilon_2 = unet_forward(x_prev_pred.clone(), prev_timesteps, next_step_cfg);
                 let x0_2 = (x_prev_pred - epsilon_2.clone().mul_scalar(beta_prev.sqrt()))
                     .div_scalar(alpha_prev.sqrt());
-                    
-                // 5. AVERAGING:
                 let x0_avg = (x0_1 + x0_2).mul_scalar(0.5);
                 let epsilon_avg = (epsilon_1 + epsilon_2).mul_scalar(0.5);
-                
-                // 6. FINAL INTEGRATION:
                 self.x_t = x0_avg.mul_scalar(alpha_prev.sqrt()) + epsilon_avg.mul_scalar(beta_prev.sqrt());
             } else {
-                // Standard 1st-Order DDIM step (Euler method equivalent)
                 self.x_t = self.scheduler.step(self.x_t.clone(), epsilon_1, t, prev_t);
             }
         }
@@ -267,7 +226,7 @@ mod tests {
         let bytes = recorder.record(model.into_record(), ()).unwrap();
         
         // Create GeneratorWasm from those bytes (DDPM mode)
-        let mut generator = GeneratorWasm::new(&bytes, 10, 3, 5, "linear".to_string(), "ddim".to_string(), Some("noise".to_string())).unwrap();
+        let mut generator = GeneratorWasm::new(&bytes, 10, 3, 5, "linear".to_string(), "ddim".to_string(), Some("noise".to_string()), Some(3.0)).unwrap();
         assert_eq!(generator.total_steps(), 5);
         assert_eq!(generator.current_step(), 0);
         assert!(!generator.is_complete());
@@ -282,7 +241,7 @@ mod tests {
         assert_eq!(generator.current_step(), 1);
 
         // Create GeneratorWasm from those bytes (Flow Matching mode)
-        let mut generator_fm = GeneratorWasm::new(&bytes, 10, 3, 5, "linear".to_string(), "ddim".to_string(), Some("velocity".to_string())).unwrap();
+        let mut generator_fm = GeneratorWasm::new(&bytes, 10, 3, 5, "linear".to_string(), "ddim".to_string(), Some("velocity".to_string()), Some(3.0)).unwrap();
         assert_eq!(generator_fm.total_steps(), 5);
         assert_eq!(generator_fm.current_step(), 0);
         
