@@ -305,10 +305,10 @@ To update the model weights used by the CI runner:
 
 To get the highest quality digit and doodle drawings at the best inference speeds, we recommend using the following parameters:
 
-* **Classifier-Free Guidance (CFG)**: **`On (3.0)`** (Amplifies class details during early stages)
-* **Denoising Schedule (Power)**: **`Early Focus (0.5)`** (Spends 70% of the step budget on global shape layouts)
-* **Sampler Algorithm**: **`Euler / DDIM (1st-Order)`** (Fastest inference mode, requiring only 2 forward passes per step)
-* **Denoising Steps**: **`16`** or **`32`**
+* **Classifier-Free Guidance (CFG)**: **`On (4.0)`** (Amplifies class details during early stages before decaying linearly to `1.0`)
+* **Denoising Schedule (Power)**: **`Quadratic (2.0)`** (Takes bold early structure steps while CFG is high, then concentrates fine steps near $t = 0$ for crisp stroke refinement)
+* **Sampler Algorithm**: **`Euler / DDIM (1st-Order)`** at **`16` steps** (or **`Heun (2nd-Order)`** at **`8` steps** for equivalent accuracy in fewer steps)
+* **Denoising Steps**: **`16`** (Euler/DDIM) or **`8`** (Heun)
 
 ### 🧠 Dynamic Classifier-Free Guidance Decay
 This workspace implements a **Linear CFG Decay Schedule** in both the backend server (`src/inference.rs`) and local browser WebAssembly crate (`web/src/lib.rs`):

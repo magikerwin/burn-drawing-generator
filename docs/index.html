@@ -728,9 +728,9 @@
                         </div>
                     </div>                    <div class="setting-row" id="cfgRow">
                         <label class="setting-label" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
-                            <span>Classifier-Free Guidance (CFG)<span class="info-trigger" data-tooltip="Amplifies class-specific details by extrapolating away from an unconditional baseline. Scale 1.0 disables CFG; 3.0 is recommended for sharp, clear strokes."><svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="width: 8px; height: 8px; display: block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
+                            <span>Classifier-Free Guidance (CFG)<span class="info-trigger" data-tooltip="Amplifies class-specific details by extrapolating away from an unconditional baseline. Scale 1.0 disables CFG; 4.0 is recommended for sharp, accurate strokes."><svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="width: 8px; height: 8px; display: block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
                             <div style="display: flex; align-items: center; gap: 8px;">
-                                <span class="slider-value" id="cfgValue" style="color: var(--accent-glow);">3.0</span>
+                                <span class="slider-value" id="cfgValue" style="color: var(--accent-glow);">4.0</span>
                                 <label class="switch" style="position: relative; display: inline-block; width: 34px; height: 20px;">
                                     <input type="checkbox" id="cfgToggle" checked style="opacity: 0; width: 0; height: 0;">
                                     <span class="slider-round" style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(255,255,255,0.1); transition: .4s; border-radius: 20px; border: 1px solid var(--border-color);"></span>
@@ -738,7 +738,7 @@
                             </div>
                         </label>
                         <div class="slider-container" id="cfgSliderContainer" style="transition: opacity 0.3s ease;">
-                            <input type="range" id="cfgSlider" min="1.0" max="5.0" value="3.0" step="1.0"
+                            <input type="range" id="cfgSlider" min="1.0" max="5.0" value="4.0" step="1.0"
                                 style="width: 100%;">
                         </div>
                     </div>
@@ -761,10 +761,10 @@
                     <div class="setting-row">
                         <label class="setting-label">
                             <span>Denoising Schedule (Power)<span class="info-trigger" data-tooltip="Controls the spacing of timesteps. Power exponents > 1.0 (Quadratic/Cubic/Karras) concentrate steps near t=0 where the drawing details emerge."><svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="width: 8px; height: 8px; display: block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
-                            <span class="slider-value" id="scheduleValue" style="color: var(--accent-glow);">Early Focus (0.5)</span>
+                            <span class="slider-value" id="scheduleValue" style="color: var(--accent-glow);">Quadratic (2.0)</span>
                         </label>
                         <div class="slider-container">
-                            <input type="range" id="scheduleSlider" min="0" max="5" value="1" step="1"
+                            <input type="range" id="scheduleSlider" min="0" max="5" value="3" step="1"
                                 style="width: 100%;">
                         </div>
                         <div
@@ -898,7 +898,7 @@
         let serverAvailable = false;
         let selectedClassIndex = 0;
         let isGenerating = false;
-        let selectedSchedule = '0.5';
+        let selectedSchedule = 'quadratic';
         let selectedSampler = 'ddim';
 
         let wasmModule = null;
@@ -906,7 +906,7 @@
         let activeEventSource = null;
         let wasmLoadError = null;
         let expectedVersion = null;
-        let selectedCfgScale = 3.0;
+        let selectedCfgScale = 4.0;
 
         // Developer Panel elements
         const toggleDebugLink = document.getElementById('toggleDebugLink');
