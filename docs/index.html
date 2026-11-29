@@ -2,24 +2,42 @@
 <html lang="en">
 
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy"
-        content="script-src 'self' 'unsafe-eval' 'unsafe-inline' https://*.github.io;">
+        content="script-src 'self' 'unsafe-eval' 'unsafe-inline' https://*.github.io;" />
 
-    <title>Burn Drawing Generator</title>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <title>Burn Drawing Generator — Kerwin Studio · Burn (Rust)</title>
+    <meta name="description"
+        content="Interactive conditional diffusion &amp; Flow Matching drawing generator built with Burn in Rust and WebAssembly." />
+    <link rel="icon" type="image/svg+xml"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314151a'/%3E%3Cpath d='M22 4.8h5.2V10M4.8 22v5.2H10' fill='none' stroke='%23fdfbf6' stroke-opacity='.34' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cline x1='7.5' y1='22' x2='12.5' y2='11' stroke='%23fdfbf6' stroke-opacity='.32' stroke-width='1.2' stroke-dasharray='1.6 2'/%3E%3Cline x1='24.5' y1='10' x2='19.5' y2='21' stroke='%23fdfbf6' stroke-opacity='.32' stroke-width='1.2' stroke-dasharray='1.6 2'/%3E%3Cpath d='M7.5 22 C12.5 9.2, 19.2 22.8, 24.5 10' fill='none' stroke='%23fdfbf6' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='7.5' cy='22' r='2.1' fill='%23fdfbf6' fill-opacity='.72'/%3E%3Ccircle cx='24.5' cy='10' r='3.4' fill='%23e8431f'/%3E%3Ccircle cx='24.5' cy='10' r='1.2' fill='%23fdfbf6'/%3E%3C/svg%3E" />
+
     <style>
+        /**
+         * 1. Design Tokens — Space-Age Industrial Studio (Braun / Apollo / Teenage Engineering)
+         * Aligned with magikerwin.github.io & burn-nerf-guided-splats
+         */
         :root {
-            --bg-color: #0c0d12;
-            --card-bg: #151821;
-            --accent-glow: #6366f1;
-            --accent-glow-subtle: rgba(99, 102, 241, 0.15);
-            --text-main: #f3f4f6;
-            --text-sub: #9ca3af;
-            --border-color: #2a2e3d;
-            --bar-color: #4f46e5;
-            --bar-highlight: #818cf8;
+            --bg: #f4f0e6;
+            --bg-warm: #e8e1d3;
+            --card: #fdfbf6;
+            --obsidian: #14151a;
+            --vermilion: #dc3b19;
+            --accent: #e8431f;
+            --cobalt: #1e4dd8;
+            --teal: #0b7a75;
+            --forest: #0f5b42;
+            --amber: #d99b00;
+
+            --ink: #14151a;
+            --ink-soft: #4c4d57;
+            --muted: #7c7b82;
+            --hairline: rgba(20, 21, 26, 0.11);
+            --hairline-hi: rgba(20, 21, 26, 0.24);
+
+            --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
         }
 
         * {
@@ -28,171 +46,441 @@
             padding: 0;
         }
 
+        html {
+            background-color: var(--bg);
+            color: var(--ink);
+            -webkit-font-smoothing: antialiased;
+            overflow-x: clip;
+        }
+
         body {
-            background-color: var(--bg-color);
-            color: var(--text-main);
-            font-family: 'Outfit', sans-serif;
+            background-color: var(--bg);
+            color: var(--ink);
+            font-family: var(--sans);
+            min-height: 100vh;
+            padding: 18px 20px 44px;
+            overflow-x: clip;
+            touch-action: pan-y;
+        }
+
+        /* 2. Shell & Top Studio Telemetry Bar */
+        .shell {
+            width: 100%;
+            max-width: 1080px;
+            margin: 0 auto;
             display: flex;
             flex-direction: column;
+            gap: 20px;
+            position: relative;
+        }
+
+        .top-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding-bottom: 14px;
+            border-bottom: 1px solid var(--hairline);
+        }
+
+        .brand-group {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0;
+        }
+
+        .brand-mark {
+            width: 30px;
+            height: 30px;
+            border-radius: 8px;
+            background: linear-gradient(165deg, #1e2028 0%, var(--obsidian) 100%);
+            border: 1px solid rgba(20, 21, 26, 0.9);
+            display: inline-flex;
             align-items: center;
             justify-content: center;
-            min-height: 100vh;
-            padding: 20px;
-            overflow-x: hidden;
+            text-decoration: none;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 2px 6px rgba(20, 21, 26, 0.14);
+            flex-shrink: 0;
+            transition: transform 0.18s ease, box-shadow 0.18s ease;
         }
 
-        .container {
-            width: 100%;
-            max-width: 960px;
-            display: flex;
-            flex-direction: column;
-            gap: 30px;
+        .brand-mark:hover {
+            transform: translateY(-1px);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 10px rgba(232, 67, 31, 0.22);
+        }
+
+        .brand-mark svg {
+            width: 24px;
+            height: 24px;
+            display: block;
+        }
+
+        .brand-crumb {
+            font-family: var(--mono);
+            font-size: 10.5px;
+            font-weight: 600;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--ink);
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        .brand-crumb span {
+            color: var(--muted);
+        }
+
+        .top-nav {
+            display: inline-flex;
             align-items: center;
+            gap: 10px;
+            flex-shrink: 0;
         }
 
-        header {
-            text-align: center;
+        .nav-link {
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--ink-soft);
+            text-decoration: none;
+            padding: 6px 11px;
+            border-radius: 999px;
+            border: 1px solid var(--hairline-hi);
+            background: var(--card);
+            box-shadow: inset 0 1px 0 #ffffff;
+            white-space: nowrap;
+            transition: border-color 0.18s ease, color 0.18s ease;
+        }
+
+        .nav-link:hover {
+            color: var(--accent);
+            border-color: var(--accent);
+        }
+
+        /* 3. Studio Hero Header with Orbital Reticle */
+        .studio-hero {
+            position: relative;
+            background: var(--card);
+            border: 1px solid var(--hairline);
+            border-radius: 22px;
+            padding: 24px 26px 22px;
+            box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(20, 21, 26, 0.04);
+            overflow: hidden;
             display: flex;
             flex-direction: column;
+            gap: 14px;
+        }
+
+        .orbital-reticle {
+            position: absolute;
+            right: -58px;
+            top: -68px;
+            width: 260px;
+            height: 260px;
+            color: rgba(20, 21, 26, 0.07);
+            pointer-events: none;
+        }
+
+        .hero-top {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            position: relative;
+        }
+
+        .telemetry-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--ink-soft);
+            background: var(--bg);
+            border: 1px solid var(--hairline);
+            padding: 5px 11px;
+            border-radius: 999px;
+        }
+
+        .telemetry-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--accent);
+            box-shadow: 0 0 0 3px rgba(232, 67, 31, 0.16);
+        }
+
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            flex-shrink: 0;
+            color: #fdfbf6;
+            background: var(--obsidian);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+            padding: 5px 12px;
+            border-radius: 999px;
+        }
+
+        .predict-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background-color: #14b8a6;
+            flex-shrink: 0;
+        }
+
+        .predict-dot.idle {
+            background-color: #14b8a6;
+        }
+
+        .predict-dot.loading {
+            background-color: var(--accent);
+            animation: blink 0.9s infinite alternate;
+        }
+
+        @keyframes blink {
+            from { opacity: 0.35; }
+            to { opacity: 1; }
+        }
+
+        .hero-copy {
+            position: relative;
+            max-width: 760px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .hero-copy h1 {
+            font-size: clamp(1.65rem, 3.1vw, 2.35rem);
+            font-weight: 800;
+            letter-spacing: -0.04em;
+            line-height: 1.08;
+            color: var(--ink);
+        }
+
+        .hero-copy p {
+            font-size: 0.94rem;
+            color: var(--ink-soft);
+            line-height: 1.5;
+        }
+
+        .hero-copy code,
+        .insight-box code {
+            font-family: var(--mono);
+            font-size: 0.82em;
+            color: var(--ink);
+            background: var(--bg-warm);
+            padding: 1px 5px;
+            border-radius: 5px;
+            border: 1px solid var(--hairline);
+        }
+
+        /* 4. Molded Putty Selector Deck */
+        .selector-deck {
+            position: relative;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            padding-top: 4px;
+        }
+
+        .selector-container {
+            display: inline-flex;
             align-items: center;
             gap: 8px;
-        }
-
-        header h1 {
-            font-size: 2.5rem;
-            font-weight: 800;
-            background: linear-gradient(135deg, #fff 0%, #818cf8 100%);
-            -webkit-background-clip: text;
-            background-clip: text;
-            -webkit-text-fill-color: transparent;
-            margin-bottom: 8px;
-            letter-spacing: -0.5px;
-        }
-
-        header p {
-            color: var(--text-sub);
-            font-size: 1rem;
-            font-weight: 300;
-            max-width: 600px;
-        }
-
-        /* Responsive Dataset Tab Selector */
-        .selector-container {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 12px;
-            margin-top: 10px;
-            background-color: var(--card-bg);
-            border: 1px solid var(--border-color);
-            padding: 6px 14px;
-            border-radius: 30px;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-            animation: fadeIn 0.4s ease;
-        }
-
-        @keyframes fadeIn {
-            from {
-                opacity: 0;
-                transform: translateY(-10px);
-            }
-
-            to {
-                opacity: 1;
-                transform: translateY(0);
-            }
+            background: var(--bg-warm);
+            border: 1px solid var(--hairline-hi);
+            padding: 4px 6px 4px 12px;
+            border-radius: 999px;
+            box-shadow: inset 0 1px 2px rgba(20, 21, 26, 0.05);
         }
 
         .selector-label {
-            font-size: 0.8rem;
-            color: var(--text-sub);
-            font-weight: 600;
+            font-family: var(--mono);
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.1em;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
+            color: var(--ink-soft);
+            display: inline-flex;
+            align-items: center;
         }
 
         .tabs {
-            display: flex;
-            gap: 4px;
+            display: inline-flex;
+            gap: 3px;
         }
 
         .tab-btn {
             background: transparent;
-            border: none;
-            color: var(--text-sub);
-            padding: 6px 16px;
-            font-size: 0.8rem;
-            font-weight: 600;
-            border-radius: 20px;
+            border: 1px solid transparent;
+            color: var(--ink-soft);
+            padding: 5px 11px;
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            white-space: nowrap;
+            border-radius: 999px;
             cursor: pointer;
-            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+            transition: all 0.16s ease;
         }
 
-        .tab-btn:hover {
-            color: var(--text-main);
-            background-color: rgba(255, 255, 255, 0.03);
+        .tab-btn:hover:not(:disabled) {
+            color: var(--ink);
+            background: rgba(253, 251, 246, 0.65);
         }
 
         .tab-btn.active {
             color: #ffffff;
-            background-color: var(--accent-glow);
-            box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
+            background: var(--accent);
+            border-color: var(--vermilion);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 6px rgba(232, 67, 31, 0.26);
         }
 
-        /* Main app grid */
+        .tab-btn:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+
+        /* 5. Primary Instrument Chassis */
+        .instrument-card {
+            background: var(--card);
+            border: 1px solid var(--hairline);
+            border-radius: 22px;
+            padding: 20px;
+            box-shadow: inset 0 1px 0 #ffffff, 0 12px 32px rgba(20, 21, 26, 0.05);
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+        }
+
+        .sec-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .sec-kicker {
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.11em;
+            text-transform: uppercase;
+            color: var(--muted);
+        }
+
         .app-grid {
             display: grid;
-            grid-template-columns: 1.1fr 0.9fr;
-            gap: 24px;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+            gap: 18px;
+            align-items: start;
+        }
+
+        /* Left Column: Obsidian CRT Viewport Module */
+        .viewport-module {
+            background: linear-gradient(165deg, #1b1d24 0%, #14151a 100%);
+            color: #fdfbf6;
+            border: 1px solid rgba(20, 21, 26, 0.85);
+            border-radius: 18px;
+            padding: 16px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 22px rgba(20, 21, 26, 0.14);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            min-width: 0;
+        }
+
+        .stage-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            min-width: 0;
+        }
+
+        .stage-title {
+            font-family: var(--mono);
+            font-size: 10.5px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #fdfbf6;
+            white-space: nowrap;
+        }
+
+        .metric-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-family: var(--mono);
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            font-variant-numeric: tabular-nums;
+            padding: 3px 9px;
+            border-radius: 999px;
+            white-space: nowrap;
+            background: rgba(11, 122, 117, 0.34);
+            color: #7ef0e6;
+            border: 1px solid rgba(126, 240, 230, 0.28);
+        }
+
+        .progress-bar-bg {
+            height: 4px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 999px;
+            overflow: hidden;
             width: 100%;
         }
 
-        /* Card styles */
-        .card {
-            background-color: var(--card-bg);
-            border: 1px solid var(--border-color);
-            border-radius: 20px;
-            padding: 24px;
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
-            transition: border-color 0.3s ease;
+        .progress-bar-fill {
+            height: 100%;
+            width: 0%;
+            border-radius: 999px;
+            background: var(--accent);
+            transition: width 0.15s ease-out;
         }
 
         .canvas-wrapper {
             position: relative;
             width: 100%;
             aspect-ratio: 1 / 1;
-            background-color: #000000;
-            border: 1px solid var(--border-color);
-            border-radius: 16px;
+            background: #0a0b0e;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 12px;
             overflow: hidden;
             display: flex;
             align-items: center;
             justify-content: center;
-            box-shadow: inset 0 4px 20px rgba(0, 0, 0, 0.8);
-            transition: all 0.3s ease;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
         }
 
         .canvas-wrapper.generating {
-            border-color: var(--accent-glow);
-            box-shadow: 0 0 25px rgba(99, 102, 241, 0.45), inset 0 2px 10px rgba(99, 102, 241, 0.2);
-            animation: pulse-glow 2s infinite ease-in-out;
-        }
-
-        @keyframes pulse-glow {
-
-            0%,
-            100% {
-                transform: scale(1);
-                opacity: 1;
-            }
-
-            50% {
-                transform: scale(1.005);
-                opacity: 0.95;
-            }
+            border-color: var(--accent);
+            box-shadow: 0 0 0 2px rgba(232, 67, 31, 0.32);
         }
 
         #drawingCanvas {
@@ -202,353 +490,362 @@
             image-rendering: pixelated;
         }
 
-        .status-badge {
-            position: absolute;
-            top: 12px;
-            left: 12px;
-            background-color: rgba(12, 13, 18, 0.85);
-            border: 1px solid var(--border-color);
-            padding: 6px 12px;
-            border-radius: 30px;
-            display: flex;
+        .progress-meta {
+            display: none;
             align-items: center;
-            gap: 8px;
-            font-size: 0.75rem;
-            font-weight: 600;
-            backdrop-filter: blur(4px);
-        }
-
-        .predict-dot {
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background-color: #10b981;
-            /* Green */
-        }
-
-        .predict-dot.idle {
-            background-color: #9ca3af;
-            /* Gray */
-        }
-
-        .predict-dot.loading {
-            background-color: #3b82f6;
-            /* Blue */
-            animation: blink 1s infinite alternate;
-        }
-
-        @keyframes blink {
-            from {
-                opacity: 0.3;
-            }
-
-            to {
-                opacity: 1;
-            }
-        }
-
-        /* Settings and configurations styling */
-        .settings-section {
-            display: flex;
-            flex-direction: column;
-            gap: 16px;
-        }
-
-        .setting-row {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .setting-label {
-            font-size: 0.8rem;
-            color: var(--text-sub);
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            display: flex;
             justify-content: space-between;
+            font-family: var(--mono);
+            font-size: 9.5px;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #b8b6b0;
+            font-variant-numeric: tabular-nums;
         }
 
-        .slider-container {
+        .progress-meta strong {
+            color: #ff9d85;
+            font-weight: 700;
+        }
+
+        .btn-group {
             display: flex;
-            align-items: center;
-            gap: 12px;
+            gap: 10px;
+            width: 100%;
+            padding-top: 2px;
         }
 
-        input[type="range"] {
-            flex-grow: 1;
-            accent-color: var(--accent-glow);
-            height: 6px;
-            border-radius: 3px;
-            background: rgba(255, 255, 255, 0.1);
-            outline: none;
-            cursor: pointer;
-        }
-
-        .slider-value {
-            font-size: 0.85rem;
-            font-weight: 600;
-            color: var(--text-main);
-            min-width: 25px;
-            text-align: right;
-        }
-
-        /* Buttons */
-        .btn {
-            background-color: #1f2937;
-            border: 1px solid var(--border-color);
+        .primary-btn {
+            flex: 2;
+            background: var(--accent);
             color: #ffffff;
-            padding: 12px 24px;
-            font-size: 0.95rem;
-            font-weight: 600;
-            border-radius: 12px;
+            border: 1px solid #b82f10;
+            padding: 11px 18px;
+            border-radius: 11px;
+            font-family: var(--mono);
+            font-size: 10.5px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
             cursor: pointer;
-            display: flex;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 3px 10px rgba(232, 67, 31, 0.25);
+            display: inline-flex;
             align-items: center;
             justify-content: center;
             gap: 8px;
-            transition: all 0.2s ease;
+            white-space: nowrap;
             user-select: none;
+            transition: transform 0.14s ease, background 0.14s ease;
         }
 
-        .btn:hover {
-            background-color: #374151;
-            border-color: #4b5563;
+        .primary-btn:hover:not(:disabled) {
+            background: var(--vermilion);
+            transform: translateY(-1px);
         }
 
-        .btn:disabled {
-            opacity: 0.5;
+        .primary-btn:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .secondary-btn {
+            flex: 1;
+            background: rgba(255, 255, 255, 0.08);
+            color: #fdfbf6;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            padding: 11px 14px;
+            border-radius: 11px;
+            font-family: var(--mono);
+            font-size: 10.5px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            user-select: none;
+            transition: border-color 0.15s ease, background 0.15s ease;
+        }
+
+        .secondary-btn:hover:not(:disabled) {
+            border-color: rgba(255, 255, 255, 0.45);
+            background: rgba(255, 255, 255, 0.13);
+        }
+
+        .secondary-btn:disabled {
+            opacity: 0.45;
             cursor: not-allowed;
         }
 
-        /* Target class indicator */
-        .hero-prediction {
-            background: linear-gradient(135deg, rgba(99, 102, 241, 0.08) 0%, rgba(129, 140, 248, 0.02) 100%);
-            border: 1px solid rgba(99, 102, 241, 0.2);
-            border-radius: 14px;
+        /* Right Column: Molded Putty Control Console */
+        .control-console {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            background: var(--bg-warm);
+            border: 1px solid var(--hairline-hi);
+            border-radius: 18px;
             padding: 16px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+            min-width: 0;
+        }
+
+        .target-plaque {
+            background: var(--card);
+            border: 1px solid var(--hairline);
+            border-radius: 14px;
+            padding: 13px 16px;
+            box-shadow: inset 0 1px 0 #ffffff;
             display: flex;
             align-items: center;
             justify-content: space-between;
-            margin-bottom: 8px;
-            height: 68px;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+            gap: 12px;
         }
 
         .hero-label {
-            font-size: 1.6rem;
+            font-size: 1.5rem;
             font-weight: 800;
-            color: #ffffff;
-            letter-spacing: -0.5px;
+            letter-spacing: -0.03em;
+            color: var(--ink);
+            text-transform: capitalize;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
         .hero-conf {
-            font-size: 0.85rem;
-            font-weight: 600;
-            color: var(--accent-glow);
+            font-family: var(--mono);
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.1em;
             text-transform: uppercase;
-            letter-spacing: 0.5px;
+            color: var(--accent);
+            background: rgba(232, 67, 31, 0.1);
+            border: 1px solid rgba(232, 67, 31, 0.22);
+            padding: 4px 9px;
+            border-radius: 999px;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
 
-        /* Collapsible supported categories details layout */
+        /* Collapsible Category Picker */
         details.categories-section {
-            border: 1px solid var(--border-color);
-            background: rgba(255, 255, 255, 0.01);
-            border-radius: 12px;
-            padding: 12px;
-            transition: all 0.3s ease;
-        }
-
-        details.categories-section[open] {
-            border-color: rgba(99, 102, 241, 0.3);
-            background: rgba(99, 102, 241, 0.02);
+            background: var(--card);
+            border: 1px solid var(--hairline);
+            border-radius: 14px;
+            padding: 12px 14px;
+            box-shadow: inset 0 1px 0 #ffffff;
         }
 
         summary.categories-title {
-            font-size: 0.75rem;
-            font-weight: 600;
-            color: var(--text-sub);
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 700;
+            color: var(--ink-soft);
             text-transform: uppercase;
-            letter-spacing: 0.5px;
-            margin-bottom: 0px;
+            letter-spacing: 0.1em;
             cursor: pointer;
             user-select: none;
             list-style: none;
-            /* Hide default arrow */
             display: flex;
             align-items: center;
             justify-content: space-between;
             outline: none;
         }
 
-        details[open] summary.categories-title {
-            margin-bottom: 12px;
-        }
-
-        summary.categories-title::-webkit-details-marker {
-            display: none;
-            /* Hide default arrow in Chrome/Safari */
-        }
-
-        summary.categories-title::after {
-            content: '▾';
-            font-size: 0.85rem;
-            color: var(--text-sub);
-            transition: transform 0.2s ease;
-        }
-
-        details[open] summary.categories-title::after {
-            content: '▴';
-        }
+        summary.categories-title::-webkit-details-marker { display: none; }
+        summary.categories-title::after { content: "▾"; color: var(--accent); }
+        details[open] summary.categories-title { margin-bottom: 10px; }
+        details[open] summary.categories-title::after { content: "▴"; }
 
         .categories-grid {
             display: flex;
             flex-wrap: wrap;
             gap: 6px;
-            max-height: 200px;
+            max-height: 168px;
             overflow-y: auto;
             padding-right: 4px;
         }
 
-        /* Category Grid Scrollbar styling */
-        .categories-grid::-webkit-scrollbar {
-            width: 4px;
-        }
-
-        .categories-grid::-webkit-scrollbar-track {
-            background: rgba(255, 255, 255, 0.01);
-        }
-
+        .categories-grid::-webkit-scrollbar { width: 4px; }
         .categories-grid::-webkit-scrollbar-thumb {
-            background: var(--border-color);
-            border-radius: 2px;
+            background: var(--hairline-hi);
+            border-radius: 999px;
         }
 
         .category-badge {
-            font-size: 0.7rem;
-            font-weight: 600;
-            color: var(--text-sub);
-            background: rgba(255, 255, 255, 0.03);
-            border: 1px solid var(--border-color);
-            padding: 5px 12px;
-            border-radius: 20px;
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            color: var(--ink-soft);
+            background: var(--bg);
+            border: 1px solid var(--hairline-hi);
+            padding: 5px 10px;
+            border-radius: 999px;
             text-transform: capitalize;
-            transition: all 0.2s ease;
             cursor: pointer;
             user-select: none;
+            transition: all 0.15s ease;
         }
 
         .category-badge:hover {
-            color: var(--text-main);
-            border-color: rgba(255, 255, 255, 0.2);
-            background: rgba(255, 255, 255, 0.06);
+            color: var(--ink);
+            border-color: var(--ink-soft);
         }
 
         .category-badge.active {
             color: #ffffff;
-            background-color: var(--accent-glow);
-            border-color: var(--accent-glow);
-            box-shadow: 0 0 10px rgba(99, 102, 241, 0.4);
-            transform: translateY(-1px);
+            background: var(--accent);
+            border-color: var(--vermilion);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 2px 6px rgba(232, 67, 31, 0.24);
         }
 
-        /* Progress Bar */
-        .progress-bar-bg {
-            height: 8px;
-            background-color: rgba(255, 255, 255, 0.05);
-            border-radius: 4px;
-            overflow: hidden;
+        /* Parameter Sliders & Tactile Controls */
+        .settings-section {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        .setting-row {
+            background: var(--card);
+            border: 1px solid var(--hairline);
+            border-radius: 12px;
+            padding: 10px 13px;
+            box-shadow: inset 0 1px 0 #ffffff;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+
+        .setting-label {
+            font-family: var(--mono);
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.09em;
+            text-transform: uppercase;
+            color: var(--ink-soft);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .setting-label-left {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            min-width: 0;
+        }
+
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            transition: opacity 0.2s ease;
+        }
+
+        input[type="range"] {
+            flex-grow: 1;
             width: 100%;
+            accent-color: var(--accent);
+            cursor: pointer;
         }
 
-        .progress-bar-fill {
-            height: 100%;
-            background: linear-gradient(90deg, var(--bar-color), var(--bar-highlight));
-            border-radius: 4px;
-            width: 0%;
-            transition: width 0.15s ease-out;
+        .slider-value {
+            font-family: var(--mono);
+            font-size: 10.5px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            color: var(--accent);
+            white-space: nowrap;
         }
 
-        /* Collapsible Developer Console */
-        .debug-panel {
-            background-color: #0d0e15;
-            border: 1px solid var(--border-color);
-            border-radius: 16px;
-            padding: 16px;
-            width: 100%;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+        .tick-row {
+            display: flex;
+            justify-content: space-between;
+            font-family: var(--mono);
+            font-size: 8.5px;
+            color: var(--muted);
+            font-variant-numeric: tabular-nums;
+            padding: 0 2px;
         }
 
-        #systemLogsBox {
-            margin-top: 12px;
-            padding: 10px;
-            border-radius: 8px;
-            background: #050608;
-            border: 1px solid var(--border-color);
-            font-family: 'Courier New', Courier, monospace;
-            font-size: 0.75rem;
-            color: #a1a1aa;
-            max-height: 140px;
-            overflow-y: auto;
-            text-align: left;
-            white-space: pre-wrap;
-            word-wrap: break-word;
+        .sampler-row {
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
         }
 
-        #systemLogsBox::-webkit-scrollbar {
-            width: 4px;
+        .sampler-tabs {
+            background: var(--bg-warm);
+            border: 1px solid var(--hairline-hi);
+            border-radius: 999px;
+            padding: 3px;
+            display: inline-flex;
+            gap: 3px;
         }
 
-        #systemLogsBox::-webkit-scrollbar-thumb {
-            background: var(--border-color);
-            border-radius: 2px;
+        /* Tactile CFG Switch */
+        .cfg-controls-right {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            flex-shrink: 0;
         }
 
-        footer {
-            margin-top: 24px;
-            text-align: center;
-            font-size: 0.8rem;
-            color: #4b5563;
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 32px;
+            height: 18px;
+            flex-shrink: 0;
         }
 
-        /* Mobile Viewport Optimization */
-        @media (max-width: 767px) {
-            body {
-                padding: 10px;
-                min-height: auto;
-            }
-
-            .container {
-                gap: 15px;
-            }
-
-            header h1 {
-                font-size: 1.8rem;
-            }
-
-            .app-grid {
-                grid-template-columns: 1fr;
-                gap: 16px;
-            }
-
-            .card {
-                padding: 16px;
-                gap: 16px;
-            }
-
-            .canvas-wrapper {
-                aspect-ratio: 1 / 1;
-                max-width: 320px;
-                margin: 0 auto;
-            }
-
-            footer {
-                margin-top: 16px;
-            }
+        .switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
         }
 
-        /* Educational Tooltips System */
+        .slider-round {
+            position: absolute;
+            cursor: pointer;
+            inset: 0;
+            background-color: var(--bg-warm);
+            border: 1px solid var(--hairline-hi);
+            border-radius: 999px;
+            transition: background-color 0.2s ease, border-color 0.2s ease;
+        }
+
+        .slider-round::before {
+            position: absolute;
+            content: "";
+            height: 12px;
+            width: 12px;
+            left: 2px;
+            top: 2px;
+            background-color: var(--ink-soft);
+            border-radius: 50%;
+            transition: transform 0.2s ease, background-color 0.2s ease;
+        }
+
+        .switch input:checked + .slider-round {
+            background-color: var(--accent);
+            border-color: var(--vermilion);
+        }
+
+        .switch input:checked + .slider-round::before {
+            transform: translateX(14px);
+            background-color: #ffffff;
+        }
+
+        /* 6. Educational Tooltips (Obsidian Surface, Zero backdrop-filter) */
         .info-trigger {
             display: inline-flex;
             align-items: center;
@@ -556,282 +853,594 @@
             width: 15px;
             height: 15px;
             border-radius: 50%;
-            background: rgba(255, 255, 255, 0.08);
-            color: var(--text-sub);
-            font-size: 0.65rem;
+            background: rgba(20, 21, 26, 0.1);
+            color: var(--ink-soft);
+            font-family: var(--mono);
+            font-size: 9.5px;
+            font-weight: 700;
             cursor: pointer;
-            margin-left: 6px;
+            margin-left: 3px;
             position: relative;
-            transition: all 0.2s ease;
-            vertical-align: middle;
             border: none;
             outline: none;
             user-select: none;
+            flex-shrink: 0;
+            transition: background 0.16s ease, color 0.16s ease;
         }
 
         .info-trigger:hover,
         .info-trigger.active {
-            background: var(--accent-glow);
-            color: var(--text-main);
-            box-shadow: 0 0 8px rgba(99, 102, 241, 0.4);
+            background: var(--accent);
+            color: #ffffff;
         }
 
         .info-trigger[data-tooltip]::after {
             content: attr(data-tooltip);
             position: absolute;
-            bottom: 135%;
+            bottom: 145%;
             left: 50%;
-            transform: translateX(-50%) translateY(5px);
-            background: rgba(15, 17, 26, 0.95);
-            backdrop-filter: blur(10px);
-            border: 1px solid var(--border-color);
-            color: var(--text-main);
-            padding: 8px 12px;
-            border-radius: 6px;
-            font-size: 0.75rem;
+            transform: translateX(-50%) translateY(4px);
+            background: var(--obsidian);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 24px rgba(20, 21, 26, 0.32);
+            color: #fdfbf6;
+            padding: 8px 11px;
+            border-radius: 10px;
+            font-family: var(--sans);
+            font-size: 0.73rem;
+            font-weight: 400;
+            letter-spacing: normal;
+            text-transform: none;
             white-space: normal;
             width: 220px;
             z-index: 100;
             opacity: 0;
+            visibility: hidden;
             pointer-events: none;
-            transition: all 0.2s ease;
-            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
-            font-family: inherit;
-            font-weight: normal;
-            line-height: 1.3;
+            transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease;
+            line-height: 1.38;
             text-align: left;
-            text-transform: none;
         }
 
         .info-trigger[data-tooltip]:hover::after,
         .info-trigger.active[data-tooltip]::after {
             opacity: 1;
+            visibility: visible;
             transform: translateX(-50%) translateY(0);
         }
 
-        /* Premium Switch Toggle */
-        .switch input:checked + .slider-round {
-            background-color: var(--accent-glow);
-            border-color: var(--accent-glow);
+        /* 7. Centered Vertical Telemetry Plumb Axis */
+        .plumb-axis {
+            width: 1px;
+            height: 20px;
+            background: var(--hairline-hi);
+            margin: -6px auto;
+            position: relative;
         }
 
-        .switch .slider-round:before {
-            position: absolute;
+        .plumb-axis::after {
             content: "";
-            height: 12px;
-            width: 12px;
-            left: 3px;
-            bottom: 3px;
-            background-color: white;
-            transition: .4s;
+            position: absolute;
+            left: -2.5px;
+            bottom: 0;
+            width: 6px;
+            height: 6px;
             border-radius: 50%;
+            background: var(--accent);
         }
 
-        .switch input:checked + .slider-round:before {
-            transform: translateX(14px);
+        /* 8. 02 · Pipeline Architecture Cards */
+        .arch-section {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            width: 100%;
+        }
+
+        .insights-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 14px;
+            width: 100%;
+        }
+
+        .insight-box {
+            background: var(--card);
+            border: 1px solid var(--hairline);
+            border-radius: 18px;
+            padding: 16px 18px;
+            box-shadow: inset 0 1px 0 #ffffff;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .insight-kicker {
+            font-family: var(--mono);
+            font-size: 9.5px;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: var(--accent);
+        }
+
+        .insight-box.cobalt .insight-kicker { color: var(--cobalt); }
+        .insight-box.teal .insight-kicker { color: var(--teal); }
+
+        .insight-box h4 {
+            font-size: 0.92rem;
+            font-weight: 700;
+            letter-spacing: -0.025em;
+            color: var(--ink);
+        }
+
+        .insight-box p {
+            font-size: 0.8rem;
+            color: var(--ink-soft);
+            line-height: 1.48;
+        }
+
+        /* 9. 03 · Obsidian Telemetry & Latent Console */
+        details.debug-panel {
+            background: var(--obsidian);
+            color: #fdfbf6;
+            border: 1px solid var(--obsidian);
+            border-radius: 18px;
+            padding: 13px 18px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+        }
+
+        details.debug-panel summary {
+            font-family: var(--mono);
+            font-size: 10px;
+            font-weight: 700;
+            color: #d7d4cb;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            cursor: pointer;
+            user-select: none;
+            list-style: none;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        details.debug-panel summary::-webkit-details-marker { display: none; }
+        details.debug-panel summary::after { content: "▾"; color: var(--accent); flex-shrink: 0; }
+        details.debug-panel[open] summary::after { content: "▴"; }
+
+        .console-summary-right {
+            margin-left: auto;
+            color: #9ca3af;
+            font-weight: 600;
+            font-size: 9.5px;
+            text-transform: none;
+            letter-spacing: 0.04em;
+        }
+
+        .console-body {
+            margin-top: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .preview-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        #previewCanvas {
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            background: #0a0b0e;
+            border-radius: 6px;
+            image-rendering: pixelated;
+            width: 56px;
+            height: 56px;
+            flex-shrink: 0;
+        }
+
+        .preview-caption {
+            font-family: var(--mono);
+            font-size: 10px;
+            color: #a8a6a1;
+            line-height: 1.5;
+        }
+
+        .preview-caption strong {
+            color: #fdfbf6;
+        }
+
+        #systemLogsBox {
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: #0b0c10;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            font-family: var(--mono);
+            font-size: 11px;
+            color: #b8b6b0;
+            max-height: 140px;
+            overflow-y: auto;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+
+        #systemLogsBox::-webkit-scrollbar { width: 4px; }
+        #systemLogsBox::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.18);
+            border-radius: 999px;
+        }
+
+        footer {
+            font-family: var(--mono);
+            font-size: 10px;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: var(--muted);
+            text-align: center;
+            padding-top: 6px;
+            line-height: 1.7;
+        }
+
+        footer a {
+            color: var(--ink);
+            text-decoration: none;
+            border-bottom: 1px solid var(--hairline-hi);
+        }
+
+        footer a:hover {
+            color: var(--accent);
+            border-color: var(--accent);
+        }
+
+        /* 10. Responsive Mobile Layouts (390x844 Portrait & 915x412 Landscape) */
+        @media (max-width: 820px) {
+            body {
+                padding: 12px 12px 32px;
+            }
+
+            .studio-hero {
+                padding: 16px;
+                border-radius: 18px;
+            }
+
+            .instrument-card {
+                padding: 14px;
+                border-radius: 18px;
+                gap: 14px;
+            }
+
+            .app-grid {
+                grid-template-columns: 1fr;
+                gap: 14px;
+            }
+
+            .canvas-wrapper {
+                max-width: 280px;
+                margin: 0 auto;
+            }
+
+            .selector-container {
+                gap: 6px;
+                padding: 3px 5px 3px 10px;
+            }
+
+            .tab-btn {
+                font-size: 9.5px;
+                padding: 5px 8px;
+                letter-spacing: 0.04em;
+            }
+
+            .info-trigger[data-tooltip]::after {
+                left: 0;
+                transform: translateX(-15%) translateY(4px);
+                width: min(220px, calc(100vw - 64px));
+            }
+
+            .info-trigger[data-tooltip]:hover::after,
+            .info-trigger.active[data-tooltip]::after {
+                transform: translateX(-15%) translateY(0);
+            }
+
+            .insights-grid {
+                grid-template-columns: 1fr;
+                gap: 10px;
+            }
+
+            .console-summary-right {
+                display: none;
+            }
+        }
+
+        @media (max-width: 480px) {
+            .top-bar {
+                gap: 8px;
+            }
+
+            .brand-group {
+                gap: 7px;
+            }
+
+            .brand-crumb {
+                font-size: 9.5px;
+                letter-spacing: 0.06em;
+            }
+
+            .top-nav {
+                gap: 6px;
+            }
+
+            .nav-link {
+                padding: 5px 8px;
+                font-size: 9px;
+                letter-spacing: 0.06em;
+            }
+
+            .telemetry-pill {
+                font-size: 9px;
+                letter-spacing: 0.07em;
+            }
         }
     </style>
 </head>
 
 <body>
+    <div class="shell">
+        <!-- Top Studio Bar -->
+        <nav class="top-bar" aria-label="Studio Navigation">
+            <div class="brand-group">
+                <a class="brand-mark" href="https://magikerwin.github.io/" aria-label="Kerwin Studio Home"
+                    title="Kerwin Studio — Burn Drawing Generator">
+                    <svg viewBox="0 0 32 32" aria-hidden="true">
+                        <path d="M22 4.8h5.2V10M4.8 22v5.2H10" fill="none" stroke="#fdfbf6" stroke-opacity="0.34"
+                            stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                        <line x1="7.5" y1="22" x2="12.5" y2="11" stroke="#fdfbf6" stroke-opacity="0.32"
+                            stroke-width="1.2" stroke-dasharray="1.6 2" />
+                        <line x1="24.5" y1="10" x2="19.5" y2="21" stroke="#fdfbf6" stroke-opacity="0.32"
+                            stroke-width="1.2" stroke-dasharray="1.6 2" />
+                        <path d="M7.5 22 C12.5 9.2, 19.2 22.8, 24.5 10" fill="none" stroke="#fdfbf6"
+                            stroke-width="2.6" stroke-linecap="round" />
+                        <circle cx="7.5" cy="22" r="2.1" fill="#fdfbf6" fill-opacity="0.72" />
+                        <circle cx="24.5" cy="10" r="3.4" fill="#e8431f" />
+                        <circle cx="24.5" cy="10" r="1.2" fill="#fdfbf6" />
+                    </svg>
+                </a>
+                <a class="brand-crumb" href="https://magikerwin.github.io/">KERWIN <span>/ BURN-GENERATOR</span></a>
+            </div>
+            <div class="top-nav">
+                <a class="nav-link" href="#architecture">Notes</a>
+                <a class="nav-link" href="https://github.com/magikerwin/burn-drawing-generator" target="_blank"
+                    rel="noopener noreferrer">GitHub ↗</a>
+            </div>
+        </nav>
 
-    <div class="container">
-        <header>
-            <!-- GitHub Link Button -->
-            <a href="https://github.com/magikerwin/burn-drawing-generator" target="_blank" rel="noopener noreferrer"
-                style="position: absolute; top: 15px; right: 15px; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; background: #151821; border: 1px solid var(--border-color); color: var(--text-sub); transition: all 0.2s ease; text-decoration: none;"
-                onmouseover="this.style.borderColor='var(--accent-glow)'; this.style.color='var(--text-main)'; this.style.boxShadow='0 0 10px rgba(129,140,248,0.2)'"
-                onmouseout="this.style.borderColor='var(--border-color)'; this.style.color='var(--text-sub)'; this.style.boxShadow='none'">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                    stroke-linecap="round" stroke-linejoin="round">
-                    <path
-                        d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 00-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0020 4.77 5.07 5.07 0 0019.91 1S18.73.65 16 2.48a13.38 13.38 0 00-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 005 4.77a5.44 5.44 0 00-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 009 18.13V22" />
-                </svg>
-            </a>
+        <!-- Studio Hero -->
+        <header class="studio-hero">
+            <svg class="orbital-reticle" viewBox="0 0 400 400" aria-hidden="true">
+                <circle cx="200" cy="200" r="95" fill="none" stroke="currentColor" stroke-width="1"
+                    stroke-dasharray="3 6" />
+                <circle cx="200" cy="200" r="150" fill="none" stroke="currentColor" stroke-width="1" />
+                <circle cx="200" cy="200" r="192" fill="none" stroke="currentColor" stroke-width="1" opacity="0.55" />
+                <line x1="200" y1="8" x2="200" y2="34" stroke="currentColor" stroke-width="1.2" />
+                <line x1="200" y1="366" x2="200" y2="392" stroke="currentColor" stroke-width="1.2" />
+                <line x1="8" y1="200" x2="34" y2="200" stroke="currentColor" stroke-width="1.2" />
+                <line x1="366" y1="200" x2="392" y2="200" stroke="currentColor" stroke-width="1.2" />
+            </svg>
 
-            <h1 id="appTitle">Drawing Generator</h1>
-            <p id="appDesc">Select a category and trigger the diffusion model to generate drawings</p>
-
-            <!-- Mode Selector Switcher -->
-            <div class="selector-container" id="modeSelector">
-                <span class="selector-label">Inference Mode:</span>
-                <div class="tabs">
-                    <button class="tab-btn active" id="modeServer">Server (SSE)</button>
-                    <button class="tab-btn" id="modeWasm">Local (WASM)</button>
+            <div class="hero-top">
+                <div class="telemetry-pill">
+                    <span class="telemetry-dot"></span>
+                    <span>LAB · FLOW DIFFUSION · RUST + BURN</span>
                 </div>
+                <span class="status-badge">
+                    <span class="predict-dot idle" id="statusDot"></span>
+                    <span id="statusText">Ready</span>
+                </span>
             </div>
 
-            <!-- WASM Dataset Selection Tabs (only visible in WASM mode) -->
-            <div id="datasetSelector" class="selector-container" style="display: none;">
-                <span class="selector-label">Dataset:</span>
-                <div class="tabs">
-                    <button class="tab-btn active" id="tabMnist" data-dataset="mnist">MNIST</button>
-                    <button class="tab-btn" id="tabEmnist" data-dataset="emnist">EMNIST</button>
-                    <button class="tab-btn" id="tabQuickdraw" data-dataset="quickdraw">Quick Draw</button>
+            <div class="hero-copy">
+                <h1 id="appTitle">Drawing Generator</h1>
+                <p id="appDesc">Select a category below to synthesize 28×28 drawings from Gaussian noise via Flow Matching &amp; CFG.</p>
+            </div>
+
+            <div class="selector-deck">
+                <div class="selector-container" id="modeSelector">
+                    <span class="selector-label">Mode</span>
+                    <div class="tabs">
+                        <button type="button" class="tab-btn active" id="modeServer">Server (SSE)</button>
+                        <button type="button" class="tab-btn" id="modeWasm">Local (WASM)</button>
+                    </div>
+                </div>
+
+                <div id="datasetSelector" class="selector-container" style="display: none;">
+                    <span class="selector-label">Dataset</span>
+                    <div class="tabs">
+                        <button type="button" class="tab-btn active" id="tabMnist" data-dataset="mnist">MNIST</button>
+                        <button type="button" class="tab-btn" id="tabEmnist" data-dataset="emnist">EMNIST</button>
+                        <button type="button" class="tab-btn" id="tabQuickdraw" data-dataset="quickdraw">Quick Draw</button>
+                    </div>
                 </div>
             </div>
         </header>
 
-        <div class="app-grid">
-            <!-- Canvas / Generation Viewer Card -->
-            <div class="card">
-                <div class="canvas-wrapper" id="canvasWrapper">
-                    <canvas id="drawingCanvas" width="280" height="280"></canvas>
-                    <div class="status-badge">
-                        <span class="predict-dot idle" id="statusDot"></span>
-                        <span id="statusText">Ready</span>
+        <!-- 01 · Live Denoising Instrument -->
+        <main class="instrument-card">
+            <div class="sec-head">
+                <span class="sec-kicker">01 · Live Denoising Instrument</span>
+                <span class="status-badge" id="stepHeaderBadge">FLOW MATCHING · CFG 4.0</span>
+            </div>
+
+            <div class="app-grid">
+                <!-- Left Column: Obsidian CRT Viewport -->
+                <div class="viewport-module">
+                    <div class="stage-header">
+                        <span class="stage-title">Latent Viewport (28×28)</span>
+                        <span class="metric-pill" id="progressPill">READY</span>
+                    </div>
+
+                    <div class="progress-bar-bg">
+                        <div class="progress-bar-fill" id="progressBarFill"></div>
+                    </div>
+
+                    <div class="canvas-wrapper" id="canvasWrapper">
+                        <canvas id="drawingCanvas" width="280" height="280"></canvas>
+                    </div>
+
+                    <div class="progress-meta" id="progressContainer">
+                        <span>Denoising Process</span>
+                        <strong id="progressText">0% (Step 0/16)</strong>
+                    </div>
+
+                    <div class="btn-group">
+                        <button type="button" class="primary-btn" id="generateBtn">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <polygon points="6 4 20 12 6 20 6 4"></polygon>
+                            </svg>
+                            Generate Drawing
+                        </button>
+                        <button type="button" class="secondary-btn" id="clearBtn">↺ Reset</button>
                     </div>
                 </div>
 
-                <div style="display: flex; gap: 12px; width: 100%;">
-                    <button class="btn" id="generateBtn"
-                        style="flex-grow: 2; background-color: var(--accent-glow); border-color: var(--accent-glow); box-shadow: 0 4px 15px rgba(99, 102, 241, 0.35);">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                            stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                            <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                        </svg>
-                        Generate Drawing
-                    </button>
-                    <button class="btn" id="clearBtn" style="flex-grow: 1;">
-                        Reset
-                    </button>
-                </div>
-            </div>
+                <!-- Right Column: Molded Putty Control Console -->
+                <div class="control-console">
+                    <div class="target-plaque">
+                        <div class="hero-label" id="heroLabel">Awaiting Selection</div>
+                        <div class="hero-conf" id="heroConf" style="visibility: hidden;">Target Class</div>
+                    </div>
 
-            <!-- Settings, Target Class and Progress Card -->
-            <div class="card">
-                <!-- Selected Class Hero -->
-                <div class="hero-prediction">
-                    <div class="hero-label" id="heroLabel">Awaiting Selection</div>
-                    <div class="hero-conf" id="heroConf" style="visibility: hidden;">Target Class</div>
-                </div>                <!-- Parameters Settings -->
-                <div class="settings-section">
-                    <div class="setting-row">
-                        <label class="setting-label" for="stepsSlider">
-                            <span>Denoising Steps<span class="info-trigger" data-tooltip="Controls the number of iterative sampling steps. More steps yield higher quality but take longer to compute."><svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="width: 8px; height: 8px; display: block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
-                            <span class="slider-value" id="stepsValue">16</span>
-                        </label>
-                        <div class="slider-container">
-                            <input type="range" id="stepsSlider" min="0" max="7" value="4" step="1"
-                                style="width: 100%;">
+                    <details class="categories-section" open>
+                        <summary class="categories-title">Select Category</summary>
+                        <div class="categories-grid" id="categoriesGrid">
+                            <!-- badges loaded dynamically -->
                         </div>
-                        <div
-                            style="display: flex; justify-content: space-between; font-size: 0.65rem; color: var(--text-sub); margin-top: -4px; padding: 0 2px;">
-                            <span>1</span>
-                            <span>2</span>
-                            <span>4</span>
-                            <span>8</span>
-                            <span>16</span>
-                            <span>32</span>
-                            <span>64</span>
-                            <span>128</span>
-                        </div>
-                    </div>                    <div class="setting-row" id="cfgRow">
-                        <label class="setting-label" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
-                            <span>Classifier-Free Guidance (CFG)<span class="info-trigger" data-tooltip="Amplifies class-specific details by extrapolating away from an unconditional baseline. Scale 1.0 disables CFG; 4.0 is recommended for sharp, accurate strokes."><svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="width: 8px; height: 8px; display: block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
-                            <div style="display: flex; align-items: center; gap: 8px;">
-                                <span class="slider-value" id="cfgValue" style="color: var(--accent-glow);">4.0</span>
-                                <label class="switch" style="position: relative; display: inline-block; width: 34px; height: 20px;">
-                                    <input type="checkbox" id="cfgToggle" checked style="opacity: 0; width: 0; height: 0;">
-                                    <span class="slider-round" style="position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: rgba(255,255,255,0.1); transition: .4s; border-radius: 20px; border: 1px solid var(--border-color);"></span>
-                                </label>
+                    </details>
+
+                    <div class="settings-section">
+                        <div class="setting-row">
+                            <label class="setting-label" for="stepsSlider">
+                                <span class="setting-label-left">
+                                    Denoising Steps
+                                    <button type="button" class="info-trigger"
+                                        data-tooltip="Controls the number of iterative sampling steps. More steps yield higher precision at higher compute cost.">?</button>
+                                </span>
+                                <span class="slider-value" id="stepsValue">16</span>
+                            </label>
+                            <div class="slider-container">
+                                <input type="range" id="stepsSlider" min="0" max="7" value="4" step="1" />
                             </div>
-                        </label>
-                        <div class="slider-container" id="cfgSliderContainer" style="transition: opacity 0.3s ease;">
-                            <input type="range" id="cfgSlider" min="1.0" max="5.0" value="4.0" step="1.0"
-                                style="width: 100%;">
+                            <div class="tick-row">
+                                <span>1</span><span>2</span><span>4</span><span>8</span><span>16</span><span>32</span><span>64</span><span>128</span>
+                            </div>
                         </div>
-                    </div>
- 
-                    <div class="setting-row">
-                        <label class="setting-label">
-                            <span>Sampler Algorithm<span class="info-trigger" data-tooltip="Euler/DDIM is a fast 1st-order solver. Heun is a highly accurate 2nd-order predictor-corrector solver that decreases math errors in fewer steps."><svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="width: 8px; height: 8px; display: block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
-                        </label>
-                        <div class="tabs"
-                            style="align-self: flex-start; background: rgba(0,0,0,0.2); padding: 4px; border-radius: 20px; border: 1px solid var(--border-color); width: fit-content;">
-                            <button type="button" class="tab-btn active" id="samplerDdim"
-                                style="font-size: 0.75rem; padding: 4px 12px; border-radius: 15px;">Euler / DDIM
-                                (1st-Order)</button>
-                            <button type="button" class="tab-btn" id="samplerHeun"
-                                style="font-size: 0.75rem; padding: 4px 12px; border-radius: 15px;">Heun
-                                (2nd-Order)</button>
-                        </div>
-                    </div>
- 
-                    <div class="setting-row">
-                        <label class="setting-label">
-                            <span>Denoising Schedule (Power)<span class="info-trigger" data-tooltip="Controls the spacing of timesteps. Power exponents > 1.0 (Quadratic/Cubic/Karras) concentrate steps near t=0 where the drawing details emerge."><svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="width: 8px; height: 8px; display: block;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
-                            <span class="slider-value" id="scheduleValue" style="color: var(--accent-glow);">Quadratic (2.0)</span>
-                        </label>
-                        <div class="slider-container">
-                            <input type="range" id="scheduleSlider" min="0" max="5" value="3" step="1"
-                                style="width: 100%;">
-                        </div>
-                        <div
-                            style="display: flex; justify-content: space-between; font-size: 0.55rem; color: var(--text-sub); margin-top: -4px; padding: 0 2px;">
-                            <span>Extreme (0.25)</span>
-                            <span>Early (0.5)</span>
-                            <span>Linear (1.0)</span>
-                            <span>Quad (2.0)</span>
-                            <span>Cubic (3.0)</span>
-                            <span>Karras (7.0)</span>
-                        </div>
-                    </div>
 
-                    <!-- Progress Bar (Visible during generation) -->
-                    <div id="progressContainer" style="display: none;">
-                        <div class="setting-label" style="margin-bottom: 6px;">
-                            <span>Denoising Process</span>
-                            <span id="progressText" style="color: var(--accent-glow);">0% (Step 0/20)</span>
+                        <div class="setting-row" id="cfgRow">
+                            <div class="setting-label">
+                                <span class="setting-label-left">
+                                    Classifier-Free Guidance (CFG)
+                                    <button type="button" class="info-trigger"
+                                        data-tooltip="Amplifies class-specific structure by extrapolating away from an unconditional baseline, then decays linearly to 1.0 to eliminate late artifacts.">?</button>
+                                </span>
+                                <div class="cfg-controls-right">
+                                    <span class="slider-value" id="cfgValue">4.0</span>
+                                    <label class="switch" aria-label="Toggle Classifier-Free Guidance">
+                                        <input type="checkbox" id="cfgToggle" checked />
+                                        <span class="slider-round"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="slider-container" id="cfgSliderContainer">
+                                <input type="range" id="cfgSlider" min="1.0" max="5.0" value="4.0" step="1.0"
+                                    aria-label="Classifier-Free Guidance scale" />
+                            </div>
                         </div>
-                        <div class="progress-bar-bg">
-                            <div class="progress-bar-fill" id="progressBarFill"></div>
+
+                        <div class="setting-row sampler-row">
+                            <span class="setting-label-left setting-label">
+                                Sampler
+                                <button type="button" class="info-trigger"
+                                    data-tooltip="Euler/DDIM is a fast 1st-order ODE solver. Heun is a 2nd-order predictor-corrector solver that improves accuracy in fewer steps.">?</button>
+                            </span>
+                            <div class="sampler-tabs">
+                                <button type="button" class="tab-btn active" id="samplerDdim">Euler / DDIM</button>
+                                <button type="button" class="tab-btn" id="samplerHeun">Heun (2nd)</button>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <label class="setting-label" for="scheduleSlider">
+                                <span class="setting-label-left">
+                                    Denoising Schedule (Power)
+                                    <button type="button" class="info-trigger"
+                                        data-tooltip="Controls timestep fencepost spacing from t=1.0 to t=0.0. Power > 1.0 (Quadratic/Cubic/Karras) concentrates fine steps near t=0 where crisp strokes emerge.">?</button>
+                                </span>
+                                <span class="slider-value" id="scheduleValue">Quadratic (2.0)</span>
+                            </label>
+                            <div class="slider-container">
+                                <input type="range" id="scheduleSlider" min="0" max="5" value="3" step="1" />
+                            </div>
+                            <div class="tick-row">
+                                <span>0.25</span><span>0.5</span><span>1.0</span><span>2.0</span><span>3.0</span><span>7.0</span>
+                            </div>
                         </div>
                     </div>
                 </div>
-
-                <!-- Collapsible Categories section -->
-                <details class="categories-section" open>
-                    <summary class="categories-title">Select Category</summary>
-                    <div class="categories-grid" id="categoriesGrid">
-                        <!-- badges loaded dynamically -->
-                    </div>
-                </details>
             </div>
-        </div>
+        </main>
 
-        <!-- Collapsible Developer Console -->
-        <div class="card debug-panel" id="debugPanel" style="margin-top: 16px; display: none;">
-            <div
-                style="font-weight: 600; font-size: 1rem; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
-                <span>Developer Console</span>
-                <span style="font-size: 0.75rem; color: var(--text-sub);" id="debugStatusLabel">Model Version:
-                    loading...</span>
+        <div class="plumb-axis" aria-hidden="true"></div>
+
+        <!-- 02 · Pipeline Architecture -->
+        <section id="architecture" class="arch-section">
+            <div class="sec-head">
+                <span class="sec-kicker">02 · Pipeline Architecture</span>
             </div>
+            <div class="insights-grid">
+                <article class="insight-box cobalt">
+                    <span class="insight-kicker">Conditional U-Net</span>
+                    <h4>Multi-Scale Residual Backbone</h4>
+                    <p><code>48 → 96 → 192</code> channel encoder-decoder with sinusoidal timestep embeddings, learned class embeddings, and bottleneck/decoder self-attention.</p>
+                </article>
+                <article class="insight-box">
+                    <span class="insight-kicker">Flow Matching + CFG</span>
+                    <h4>Straight-Line Velocity ODE</h4>
+                    <p>Integrates <code>x_t = (1-t)x₀ + t·x₁</code> across exact <code>N+1</code> fenceposts with linear CFG decay (<code>4.0 → 1.0</code>) to keep final strokes crisp.</p>
+                </article>
+                <article class="insight-box teal">
+                    <span class="insight-kicker">Rust + WebAssembly</span>
+                    <h4>Unified SSE &amp; Browser Runtime</h4>
+                    <p>Shared <code>model_shared</code> Burn crate runs identically on the Axum SSE backend and client-side WebAssembly with cached binary weights.</p>
+                </article>
+            </div>
+        </section>
 
-            <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start;">
-                <!-- Live Preview Feed (WASM input preview) -->
-                <div id="previewContainer" style="display: flex; align-items: center; gap: 12px;">
-                    <canvas id="previewCanvas" width="28" height="28"
-                        style="border: 1px solid var(--border-color); background: #000; border-radius: 4px; image-rendering: pixelated; width: 56px; height: 56px;"></canvas>
-                    <div style="font-size: 0.75rem; color: var(--text-sub); line-height: 1.35;">
-                        <strong>Latent Image (28x28)</strong><br>
-                        Raw matrix mapping<br>
-                        Values scale in [-1.0..1.0]
+        <!-- 03 · Obsidian Telemetry Console -->
+        <details class="debug-panel" id="debugPanel">
+            <summary>
+                <span>03 · Telemetry Log &amp; Burn Backend Console</span>
+                <span class="console-summary-right" id="debugStatusLabel">Model Version: loading...</span>
+            </summary>
+            <div class="console-body">
+                <div class="preview-row" id="previewContainer">
+                    <canvas id="previewCanvas" width="28" height="28"></canvas>
+                    <div class="preview-caption">
+                        <strong>Latent Image (28×28)</strong><br />
+                        Raw tensor readout · scaled from <code>[-1.0, 1.0]</code> to <code>[0, 255]</code>
                     </div>
                 </div>
+                <div id="systemLogsBox">System status: Operational.</div>
             </div>
-
-            <!-- System Logs Box -->
-            <div id="systemLogsBox">
-                System status: Operational.
-            </div>
-        </div>
+        </details>
 
         <footer>
-            Powered by Rust & Burn | <a href="#" id="toggleDebugLink"
-                style="color: var(--accent-glow); text-decoration: none; font-weight: 600; margin-left: 4px;">Developer
-                Console</a>
+            <a href="https://magikerwin.github.io/">Kerwin Studio</a> · Built with <a href="https://burn.dev/"
+                target="_blank" rel="noopener noreferrer">Burn</a> in Rust &amp; WebAssembly · <a
+                href="https://magikerwin.github.io/burn-drawing-classifier/">Classifier Demo ↗</a> · <a
+                href="https://github.com/magikerwin/burn-drawing-generator" target="_blank"
+                rel="noopener noreferrer">Source ↗</a> · <a href="#debugPanel" id="toggleDebugLink">Console</a>
         </footer>
     </div>
 
@@ -844,6 +1453,8 @@
         const clearBtn = document.getElementById('clearBtn');
         const statusDot = document.getElementById('statusDot');
         const statusText = document.getElementById('statusText');
+        const stepHeaderBadge = document.getElementById('stepHeaderBadge');
+        const progressPill = document.getElementById('progressPill');
 
         const modeServer = document.getElementById('modeServer');
         const modeWasm = document.getElementById('modeWasm');
@@ -918,17 +1529,24 @@
 
         const stepOptions = [1, 2, 4, 8, 16, 32, 64, 128];
 
+        function updateHeaderBadge() {
+            const target = appConfig.prediction_type === 'velocity' ? 'FLOW MATCHING' : 'DDPM/DDIM';
+            const cfgLabel = cfgToggle.checked ? `CFG ${selectedCfgScale.toFixed(1)}` : 'CFG OFF';
+            stepHeaderBadge.textContent = `${target} · ${cfgLabel}`;
+        }
+
         // Step Slider Update
         stepsSlider.addEventListener('input', () => {
             const actualSteps = stepOptions[parseInt(stepsSlider.value)];
             stepsValue.textContent = actualSteps;
         });
- 
+
         // CFG Controls (Toggle & Slider)
         cfgSlider.addEventListener('input', () => {
             if (cfgToggle.checked) {
                 selectedCfgScale = parseFloat(cfgSlider.value);
                 cfgValue.textContent = selectedCfgScale.toFixed(1);
+                updateHeaderBadge();
             }
         });
 
@@ -944,6 +1562,7 @@
                 selectedCfgScale = 1.0;
                 cfgValue.textContent = 'Off';
             }
+            updateHeaderBadge();
         });
 
         // Schedule Slider Update & helper mapping functions
@@ -952,12 +1571,12 @@
 
         function getScheduleParam(val) {
             const idx = parseInt(val);
-            return scheduleValues[idx] || 'linear';
+            return scheduleValues[idx] || 'quadratic';
         }
 
         function updateScheduleLabel(val) {
             const idx = parseInt(val);
-            scheduleValue.textContent = scheduleDisplayNames[idx] || 'Linear (1.0)';
+            scheduleValue.textContent = scheduleDisplayNames[idx] || 'Quadratic (2.0)';
         }
 
         scheduleSlider.addEventListener('input', () => {
@@ -972,7 +1591,7 @@
             selectedSampler = 'ddim';
             samplerDdim.classList.add('active');
             samplerHeun.classList.remove('active');
-            logToSystem('Selected sampler: DDIM (1st-Order)');
+            logToSystem('Selected sampler: Euler / DDIM (1st-Order)');
         });
         samplerHeun.addEventListener('click', () => {
             if (isGenerating) return;
@@ -983,10 +1602,10 @@
         });
 
         // Initialize Canvas color
-        ctx.fillStyle = '#000000';
+        ctx.fillStyle = '#0a0b0e';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        previewCtx.fillStyle = '#000000';
+        previewCtx.fillStyle = '#0a0b0e';
         previewCtx.fillRect(0, 0, 28, 28);
 
         // Versioning check
@@ -999,7 +1618,6 @@
                 expectedVersion = (await response.text()).trim();
                 updateVersionLabel();
             } catch (err) {
-                console.warn('Failed to load version label:', err);
                 expectedVersion = null;
                 updateVersionLabel();
             }
@@ -1012,25 +1630,25 @@
 
             if (runMode === 'server') {
                 if (expectedVersion && compiledVersion && expectedVersion !== compiledVersion) {
-                    debugStatusLabel.innerHTML = `Model Version: <span style="color: #eab308; font-weight: bold;">${serverVersion} (Server)</span> <span style="color: #f87171; font-weight: bold;">⚠️ Mismatch (Expected ${expectedStr})</span>`;
+                    debugStatusLabel.innerHTML = `Model Version: <span style="color: #facc15; font-weight: bold;">${serverVersion} (Server)</span> <span style="color: #ff9d85; font-weight: bold;">Mismatch (${expectedStr})</span>`;
                 } else {
                     debugStatusLabel.textContent = `Model Version: ${serverVersion} (Server)`;
                 }
             } else if (runMode === 'wasm') {
                 if (!wasmModule) {
-                    debugStatusLabel.textContent = `Model Version: loading... (Expected: ${expectedStr})`;
+                    debugStatusLabel.textContent = `Model Version: loading... (${expectedStr})`;
                     return;
                 }
 
                 try {
                     const loadedWasmVersion = wasmModule.get_compiled_model_version();
                     if (expectedVersion && loadedWasmVersion && expectedVersion !== loadedWasmVersion) {
-                        debugStatusLabel.innerHTML = `Model Version: <span style="color: #eab308; font-weight: bold;">${loadedWasmVersion} (WASM)</span> <span style="color: #f87171; font-weight: bold;">⚠️ Mismatch (Expected ${expectedStr})</span>`;
+                        debugStatusLabel.innerHTML = `Model Version: <span style="color: #facc15; font-weight: bold;">${loadedWasmVersion} (WASM)</span> <span style="color: #ff9d85; font-weight: bold;">Mismatch (${expectedStr})</span>`;
                     } else {
                         debugStatusLabel.textContent = `Model Version: ${loadedWasmVersion} (WASM)`;
                     }
                 } catch (err) {
-                    debugStatusLabel.textContent = `Model Version: error reading WASM version (Expected: ${expectedStr})`;
+                    debugStatusLabel.textContent = `Model Version: ${expectedStr} (WASM)`;
                 }
             }
         }
@@ -1038,20 +1656,21 @@
         // Helper to write to logs terminal
         function logToSystem(message, isError = false) {
             const time = new Date().toLocaleTimeString();
-            const color = isError ? '#f87171' : '#9ca3af';
+            const color = isError ? '#ff9d85' : '#b8b6b0';
             const boldStyle = isError ? 'font-weight: bold;' : '';
             const line = `<div style="color: ${color}; ${boldStyle}">[${time}] ${message}</div>`;
             systemLogsBox.innerHTML += line;
             systemLogsBox.scrollTop = systemLogsBox.scrollHeight;
         }
 
-        // Toggle Debug Console View
+        // Toggle Debug Console View from footer shortcut
         toggleDebugLink.addEventListener('click', (e) => {
             e.preventDefault();
-            const isOpen = debugPanel.style.display === 'block';
-            debugPanel.style.display = isOpen ? 'none' : 'block';
-            toggleDebugLink.innerText = isOpen ? 'Developer Console' : 'Close Developer Console';
-            logToSystem(`Developer Console ${isOpen ? 'hidden' : 'visible'}.`);
+            debugPanel.open = !debugPanel.open;
+            if (debugPanel.open) {
+                debugPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+            logToSystem(`Telemetry Console ${debugPanel.open ? 'opened' : 'collapsed'}.`);
         });
 
         // Initialize state configuration and auto-detect server
@@ -1071,8 +1690,6 @@
                 serverAvailable = false;
                 logToSystem('Axum server offline. Fallback to client-side WASM mode.');
                 modeServer.disabled = true;
-                modeServer.style.opacity = '0.4';
-                modeServer.style.cursor = 'not-allowed';
                 setMode('wasm');
             });
 
@@ -1092,7 +1709,6 @@
                 datasetSelector.style.display = 'none';
                 document.getElementById('cfgRow').style.display = 'flex';
                 logToSystem('Switched to Server-side generation mode.');
-                // Re-fetch config to ensure synchronization
                 fetch('/api/config')
                     .then(res => res.json())
                     .then(config => {
@@ -1102,10 +1718,9 @@
                         updateVersionLabel();
                     });
             } else {
-                datasetSelector.style.display = 'flex';
+                datasetSelector.style.display = 'inline-flex';
                 logToSystem('Switched to client-side WebAssembly generation mode.');
 
-                // Select active tab
                 const activeTab = document.querySelector('#datasetSelector .tab-btn.active');
                 const dataset = activeTab ? activeTab.getAttribute('data-dataset') : 'mnist';
 
@@ -1148,26 +1763,30 @@
         });
 
         function initUI() {
-            // Update Title & Desc Labels
             const isQD = appConfig.dataset === 'quickdraw';
             const isEM = appConfig.dataset === 'emnist';
             const modeText = runMode === 'wasm' ? ' (WASM)' : '';
 
-            document.title = isQD ? `Quick Draw Doodle Generator${modeText}` : (isEM ? `EMNIST Letters Generator${modeText}` : `MNIST Digit Generator${modeText}`);
-            document.getElementById('appTitle').innerText = isQD ? `Quick Draw Doodle Generator${modeText}` : (isEM ? `EMNIST Letters Generator${modeText}` : `MNIST Digit Generator${modeText}`);
-            document.getElementById('appDesc').innerText = isQD
-                ? 'Select a doodle category below to generate its drawing using a diffusion model'
-                : (isEM ? 'Select a character (A-Z) below to generate its drawing using a diffusion model' : 'Select a digit (0-9) below to generate its drawing using a diffusion model');
+            document.title = isQD
+                ? `Quick Draw Doodle Generator${modeText} — Kerwin Studio`
+                : (isEM ? `EMNIST Letters Generator${modeText} — Kerwin Studio` : `MNIST Digit Generator${modeText} — Kerwin Studio`);
+            document.getElementById('appTitle').innerText = isQD
+                ? `Quick Draw Doodle Generator`
+                : (isEM ? `EMNIST Letters Generator` : `MNIST Digit Generator`);
+            document.getElementById('appDesc').innerHTML = isQD
+                ? 'Select a doodle category to synthesize <code>28×28</code> drawings from Gaussian noise <code>x₁ → x₀</code> via Flow Matching &amp; dynamic <code>CFG</code>.'
+                : (isEM
+                    ? 'Select a letter (<code>A–Z</code>) to synthesize <code>28×28</code> handwritten strokes from Gaussian noise <code>x₁ → x₀</code> via Flow Matching &amp; dynamic <code>CFG</code>.'
+                    : 'Select a digit (<code>0–9</code>) to synthesize <code>28×28</code> handwritten numerals from Gaussian noise <code>x₁ → x₀</code> via Flow Matching &amp; dynamic <code>CFG</code>.');
 
-            // Populate Category selection badges grid
             let badgesHTML = '';
             appConfig.classes.forEach((className, i) => {
                 const active = i === selectedClassIndex ? ' active' : '';
-                badgesHTML += `<div class="category-badge${active}" id="badge-${i}" onclick="selectClass(${i})">${className}</div>`;
+                badgesHTML += `<button type="button" class="category-badge${active}" id="badge-${i}" onclick="selectClass(${i})">${className}</button>`;
             });
             document.getElementById('categoriesGrid').innerHTML = badgesHTML;
 
-            // Reset canvas visualization
+            updateHeaderBadge();
             clearCanvas();
             updateSelectedLabel();
         }
@@ -1190,14 +1809,15 @@
         function updateSelectedLabel() {
             const className = appConfig.classes[selectedClassIndex];
             document.getElementById('heroLabel').innerText = className;
-            document.getElementById('heroConf').innerText = 'Selected Target Class';
+            document.getElementById('heroConf').innerText = 'Target Class';
             document.getElementById('heroConf').style.visibility = 'visible';
         }
 
         // Preload and Cache WASM engines & model weights files
         async function loadWasmPredictor() {
             statusDot.className = 'predict-dot loading';
-            statusText.innerText = 'Loading WASM model...';
+            statusText.innerText = 'Loading WASM...';
+            progressPill.innerText = 'LOADING';
 
             try {
                 if (!wasmModule) {
@@ -1222,17 +1842,16 @@
 
                 wasmLoadError = null;
                 statusDot.className = 'predict-dot idle';
-                statusText.innerText = 'Ready';
+                statusText.innerText = expectedVersion ? `WASM Ready · ${expectedVersion}` : 'WASM Ready';
+                progressPill.innerText = 'READY';
                 updateVersionLabel();
             } catch (err) {
-                console.error('Failed to load WASM predictor weights:', err);
                 wasmLoadError = err.message || err.toString();
                 logToSystem(`WASM initialization failed: ${wasmLoadError}`, true);
-
-                debugPanel.style.display = 'block';
-                toggleDebugLink.innerText = 'Close Developer Console';
+                debugPanel.open = true;
                 statusText.innerText = 'WASM Load Failed';
                 statusDot.className = 'predict-dot idle';
+                progressPill.innerText = 'OFFLINE';
             }
         }
 
@@ -1240,21 +1859,19 @@
         function renderPixels(pixels) {
             if (!pixels || pixels.length !== 784) return;
 
-            // Write grayscale values to the offscreen preview canvas
             const imgData = previewCtx.createImageData(28, 28);
             const data = imgData.data;
             for (let i = 0; i < 784; i++) {
                 const val = pixels[i];
                 const idx = i * 4;
-                data[idx] = val;     // Red
-                data[idx + 1] = val; // Green
-                data[idx + 2] = val; // Blue
-                data[idx + 3] = 255; // Alpha
+                data[idx] = val;
+                data[idx + 1] = val;
+                data[idx + 2] = val;
+                data[idx + 3] = 255;
             }
             previewCtx.putImageData(imgData, 0, 0);
 
-            // Redraw scaled crisp image centered on the main canvas
-            ctx.fillStyle = '#000000';
+            ctx.fillStyle = '#0a0b0e';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
             ctx.imageSmoothingEnabled = false;
@@ -1270,11 +1887,14 @@
             const pct = Math.round((step / totalSteps) * 100);
             progressBarFill.style.width = `${pct}%`;
             progressText.innerText = `${pct}% (Step ${step}/${totalSteps})`;
+            progressPill.innerText = `STEP ${step}/${totalSteps}`;
         }
 
         // Start generation action
         generateBtn.addEventListener('click', startGeneration);
         clearBtn.addEventListener('click', clearCanvas);
+
+        const defaultGenerateHtml = generateBtn.innerHTML;
 
         async function startGeneration() {
             if (isGenerating) return;
@@ -1288,28 +1908,26 @@
             clearBtn.disabled = true;
             wrapper.classList.add('generating');
             scheduleSlider.disabled = true;
-            samplerDdim.style.opacity = '0.5';
-            samplerHeun.style.opacity = '0.5';
-            samplerDdim.style.cursor = 'not-allowed';
-            samplerHeun.style.cursor = 'not-allowed';
+            samplerDdim.disabled = true;
+            samplerHeun.disabled = true;
 
-            progressContainer.style.display = 'block';
+            progressContainer.style.display = 'flex';
             progressBarFill.style.width = '0%';
             progressText.innerText = `0% (Step 0/${steps})`;
+            progressPill.innerText = `STEP 0/${steps}`;
 
-            // Set canvas to complete black initially
-            ctx.fillStyle = '#000000';
+            ctx.fillStyle = '#0a0b0e';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            previewCtx.fillStyle = '#000000';
+            previewCtx.fillStyle = '#0a0b0e';
             previewCtx.fillRect(0, 0, 28, 28);
 
             const startTime = performance.now();
             const modelTypeLabel = (appConfig.prediction_type === 'velocity') ? 'Flow Matching (Velocity)' : 'DDPM/DDIM (Noise)';
-            logToSystem(`Triggering generation of "${appConfig.classes[classId]}" using ${steps} steps [Mode: ${runMode.toUpperCase()} | Target: ${modelTypeLabel}]`);
+            logToSystem(`Triggering generation of "${appConfig.classes[classId]}" using ${steps} steps [Mode: ${runMode.toUpperCase()} | Target: ${modelTypeLabel} | CFG: ${selectedCfgScale.toFixed(1)}]`);
 
             if (runMode === 'server') {
                 statusDot.className = 'predict-dot loading';
-                statusText.innerText = 'Server generating...';
+                statusText.innerText = 'Server Generating...';
 
                 const sseUrl = `/api/generate?class_id=${classId}&steps=${steps}&schedule=${selectedSchedule}&sampler=${selectedSampler}&cfg_scale=${selectedCfgScale}`;
                 activeEventSource = new EventSource(sseUrl);
@@ -1325,7 +1943,6 @@
                 };
 
                 activeEventSource.onerror = () => {
-                    // SSE connection closes when finished or error occurs
                     activeEventSource.close();
                     activeEventSource = null;
 
@@ -1335,12 +1952,10 @@
                 };
 
             } else {
-                // Client side WebAssembly mode
                 statusDot.className = 'predict-dot loading';
-                statusText.innerText = 'WASM generating...';
+                statusText.innerText = 'WASM Generating...';
 
                 try {
-                    // Check if WASM loaded
                     if (!wasmModule) {
                         await loadWasmPredictor();
                     }
@@ -1364,7 +1979,6 @@
                         selectedCfgScale
                     );
 
-                    // Show initial noise
                     const initNoise = generator.get_current_pixels();
                     renderPixels(initNoise);
 
@@ -1379,7 +1993,7 @@
                                 renderPixels(res);
                                 stepIdx++;
                                 updateProgress(stepIdx, steps);
-                                setTimeout(runStep, 25); // visual smooth delay
+                                setTimeout(runStep, 25);
                             } else {
                                 const duration = (performance.now() - startTime).toFixed(0);
                                 logToSystem(`Generation complete! WASM duration: ${duration}ms`);
@@ -1405,17 +2019,16 @@
         function finishGeneration(statusTextStr = 'Ready') {
             isGenerating = false;
             generateBtn.disabled = false;
-            generateBtn.innerText = 'Generate Drawing';
+            generateBtn.innerHTML = defaultGenerateHtml;
             clearBtn.disabled = false;
             wrapper.classList.remove('generating');
             statusDot.className = 'predict-dot idle';
             statusText.innerText = statusTextStr;
+            progressPill.innerText = statusTextStr.toUpperCase();
 
             scheduleSlider.disabled = false;
-            samplerDdim.style.opacity = '1';
-            samplerHeun.style.opacity = '1';
-            samplerDdim.style.cursor = 'pointer';
-            samplerHeun.style.cursor = 'pointer';
+            samplerDdim.disabled = false;
+            samplerHeun.disabled = false;
 
             if (activeEventSource) {
                 activeEventSource.close();
@@ -1426,25 +2039,26 @@
         function clearCanvas() {
             if (isGenerating) return;
 
-            ctx.fillStyle = '#000000';
+            ctx.fillStyle = '#0a0b0e';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            previewCtx.fillStyle = '#000000';
+            previewCtx.fillStyle = '#0a0b0e';
             previewCtx.fillRect(0, 0, 28, 28);
 
             progressContainer.style.display = 'none';
             progressBarFill.style.width = '0%';
+            progressPill.innerText = 'READY';
 
             statusDot.className = 'predict-dot idle';
-            statusText.innerText = 'Ready';
+            statusText.innerText = runMode === 'wasm' && expectedVersion ? `WASM Ready · ${expectedVersion}` : 'Ready';
         }
 
         // Toggle tooltips on click/tap (useful for mobile & click preference)
         document.querySelectorAll('.info-trigger').forEach(trigger => {
             trigger.addEventListener('click', (e) => {
+                e.preventDefault();
                 e.stopPropagation();
                 const wasActive = trigger.classList.contains('active');
-                // Deactivate all other tooltips first
                 document.querySelectorAll('.info-trigger').forEach(t => t.classList.remove('active'));
                 if (!wasActive) {
                     trigger.classList.add('active');
@@ -1452,7 +2066,6 @@
             });
         });
 
-        // Close tooltips when clicking anywhere else
         document.addEventListener('click', () => {
             document.querySelectorAll('.info-trigger').forEach(t => t.classList.remove('active'));
         });
