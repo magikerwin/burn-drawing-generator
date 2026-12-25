@@ -23,8 +23,8 @@
             --bg-warm: #e8e1d3;
             --card: #fdfbf6;
             --obsidian: #14151a;
-            --vermilion: #dc3b19;
-            --accent: #e8431f;
+            --vermilion: #b82d10;
+            --accent: #d43615;
             --cobalt: #1e4dd8;
             --teal: #0b7a75;
             --forest: #0f5b42;
@@ -32,7 +32,7 @@
 
             --ink: #14151a;
             --ink-soft: #4c4d57;
-            --muted: #7c7b82;
+            --muted: #62616a;
             --hairline: rgba(20, 21, 26, 0.11);
             --hairline-hi: rgba(20, 21, 26, 0.24);
 
@@ -189,32 +189,17 @@
             flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
-            gap: 10px;
+            gap: 8px 14px;
             position: relative;
         }
 
-        .telemetry-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 7px;
-            font-family: var(--mono);
-            font-size: 10px;
-            font-weight: 600;
-            letter-spacing: 0.1em;
-            text-transform: uppercase;
-            color: var(--ink-soft);
-            background: var(--bg);
-            border: 1px solid var(--hairline);
-            padding: 5px 11px;
-            border-radius: 999px;
-        }
-
-        .telemetry-dot {
-            width: 7px;
-            height: 7px;
-            border-radius: 50%;
-            background: var(--accent);
-            box-shadow: 0 0 0 3px rgba(232, 67, 31, 0.16);
+        .hero-top h1 {
+            font-size: clamp(1.65rem, 3.1vw, 2.35rem);
+            font-weight: 800;
+            letter-spacing: -0.04em;
+            line-height: 1.08;
+            color: var(--ink);
+            margin: 0;
         }
 
         .status-badge {
@@ -265,14 +250,6 @@
             display: flex;
             flex-direction: column;
             gap: 6px;
-        }
-
-        .hero-copy h1 {
-            font-size: clamp(1.65rem, 3.1vw, 2.35rem);
-            font-weight: 800;
-            letter-spacing: -0.04em;
-            line-height: 1.08;
-            color: var(--ink);
         }
 
         .hero-copy p {
@@ -342,7 +319,7 @@
             white-space: nowrap;
             border-radius: 999px;
             cursor: pointer;
-            transition: all 0.16s ease;
+            transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
         }
 
         .tab-btn:hover:not(:disabled) {
@@ -689,7 +666,7 @@
             text-transform: capitalize;
             cursor: pointer;
             user-select: none;
-            transition: all 0.15s ease;
+            transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
         }
 
         .category-badge:hover {
@@ -1178,10 +1155,14 @@
                 font-size: 9px;
                 letter-spacing: 0.06em;
             }
+        }
 
-            .telemetry-pill {
-                font-size: 9px;
-                letter-spacing: 0.07em;
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+                scroll-behavior: auto !important;
             }
         }
     </style>
@@ -1231,10 +1212,7 @@
             </svg>
 
             <div class="hero-top">
-                <div class="telemetry-pill">
-                    <span class="telemetry-dot"></span>
-                    <span>LAB · FLOW DIFFUSION · RUST + BURN</span>
-                </div>
+                <h1 id="appTitle">Drawing Generator</h1>
                 <span class="status-badge">
                     <span class="predict-dot idle" id="statusDot"></span>
                     <span id="statusText">Ready</span>
@@ -1242,7 +1220,6 @@
             </div>
 
             <div class="hero-copy">
-                <h1 id="appTitle">Drawing Generator</h1>
                 <p id="appDesc">Select a category below to synthesize 28×28 drawings from Gaussian noise via Flow Matching &amp; CFG.</p>
             </div>
 
