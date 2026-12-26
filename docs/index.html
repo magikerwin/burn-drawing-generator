@@ -1800,7 +1800,7 @@
                 if (!wasmModule) {
                     logToSystem('Loading WebAssembly engine assets...');
                     wasmModule = await import(`./pkg/mnist_web.js?v=${Date.now()}`);
-                    await wasmModule.default(`./pkg/mnist_web_bg.wasm?v=${Date.now()}`);
+                    await wasmModule.default({ module_or_path: `./pkg/mnist_web_bg.wasm?v=${Date.now()}` });
                     logToSystem('WebAssembly engine loaded successfully.');
                 }
 
