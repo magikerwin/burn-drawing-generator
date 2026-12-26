@@ -1,5 +1,5 @@
 use burn::{
-    backend::NdArray,
+    backend::Flex,
     module::Module,
     record::{BinFileRecorder, FullPrecisionSettings, CompactRecorder, Recorder},
 };
@@ -15,7 +15,7 @@ fn main() {
         .load(format!("{artifact_dir}/model").into(), &device)
         .expect("Failed to load model parameters");
     
-    let model = Model::<NdArray>::new(&device, 10).load_record(record);
+    let model = Model::<Flex>::new(&device, 10).load_record(record);
     
     println!("Saving model with BinFileRecorder (model.bin)...");
     model

@@ -7,8 +7,7 @@ use model_shared::DDIMScheduler;
 
 // Clone is required by the DataLoader to send copies of the batcher to multiple worker threads.
 #[derive(Clone)]
-pub struct MnistBatcher<B: Backend> {
-    device: B::Device,
+pub struct MnistBatcher {
     is_training: bool,
     allow_flip: bool,
     scheduler: std::sync::Arc<DDIMScheduler>,
@@ -16,12 +15,11 @@ pub struct MnistBatcher<B: Backend> {
     num_classes: usize,
 }
 
-impl<B: Backend> MnistBatcher<B> {
-    pub fn new(device: B::Device, is_training: bool, allow_flip: bool, prediction_type: String, num_classes: usize) -> Self {
+impl MnistBatcher {
+    pub fn new(is_training: bool, allow_flip: bool, prediction_type: String, num_classes: usize) -> Self {
         // Standard 1000-step linear schedule for training
         let scheduler = std::sync::Arc::new(DDIMScheduler::new(1000, 1e-4, 0.02));
         Self {
-            device,
             is_training,
             allow_flip,
             scheduler,
@@ -39,8 +37,8 @@ pub struct MnistBatch<B: Backend> {
     pub target: Tensor<B, 4>, // Holds the learning target: noise (DDPM) or velocity (Flow Matching)
 }
 
-impl<B: Backend> Batcher<MnistItem, MnistBatch<B>> for MnistBatcher<B> {
-    fn batch(&self, items: Vec<MnistItem>) -> MnistBatch<B> {
+impl<B: Backend> Batcher<B, MnistItem, MnistBatch<B>> for MnistBatcher {
+    fn batch(&self, items: Vec<MnistItem>, device: &B::Device) -> MnistBatch<B> {
         let mut rng = rand::thread_rng();
         let batch_size = items.len();
 
@@ -78,7 +76,7 @@ impl<B: Backend> Batcher<MnistItem, MnistBatch<B>> for MnistBatcher<B> {
                 img_normalized
             })
             .map(|img| TensorData::from(img))
-            .map(|data| Tensor::<B, 2>::from_data(data, &self.device))
+            .map(|data| Tensor::<B, 2>::from_data(data, device))
             .map(|tensor| tensor.reshape([1, 1, 28, 28]))
             .collect::<Vec<_>>();
 
@@ -95,7 +93,7 @@ impl<B: Backend> Batcher<MnistItem, MnistBatch<B>> for MnistBatcher<B> {
                 }
                 Tensor::<B, 1, Int>::from_data(
                     TensorData::from([label as i32]),
-                    &self.device,
+                    device,
                 )
             })
             .collect::<Vec<_>>();
@@ -106,14 +104,14 @@ impl<B: Backend> Batcher<MnistItem, MnistBatch<B>> for MnistBatcher<B> {
         for _ in 0..batch_size {
             t_vec.push(rng.gen_range(0..1000) as i64);
         }
-        let timesteps_int = Tensor::<B, 1, Int>::from_ints(t_vec.as_slice(), &self.device);
+        let timesteps_int = Tensor::<B, 1, Int>::from_ints(t_vec.as_slice(), device);
         let timesteps = timesteps_int.clone().float(); // [B]
 
         // 4. Generate random Gaussian noise epsilon ~ N(0, I)
         let noise = Tensor::<B, 4>::random(
             [batch_size, 1, 28, 28],
             burn::tensor::Distribution::Normal(0.0, 1.0),
-            &self.device,
+            device,
         );
 
         // 5. Corrupt clean images and select the model's prediction target
@@ -179,13 +177,13 @@ fn augment_image(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::backend::NdArray;
+    use burn::backend::Flex;
 
     #[test]
     fn test_batcher() {
-        type TestBackend = NdArray;
+        type TestBackend = Flex;
         let device = Default::default();
-        let batcher = MnistBatcher::<TestBackend>::new(device, false, false, "noise".to_string(), 10);
+        let batcher = MnistBatcher::new(false, false, "noise".to_string(), 10);
 
         let item1 = MnistItem {
             image: [[0.0; 28]; 28],
@@ -196,18 +194,11 @@ mod tests {
             label: 7,
         };
 
-        let batch = batcher.batch(vec![item1, item2]);
+        let batch: MnistBatch<TestBackend> = batcher.batch(vec![item1, item2], &device);
 
-        let image_shape = batch.corrupted_images.shape();
-        assert_eq!(image_shape.dims, [2, 1, 28, 28]);
-
-        let target_shape = batch.targets.shape();
-        assert_eq!(target_shape.dims, [2]);
-
-        let target_tensor_shape = batch.target.shape();
-        assert_eq!(target_tensor_shape.dims, [2, 1, 28, 28]);
-
-        let timesteps_shape = batch.timesteps.shape();
-        assert_eq!(timesteps_shape.dims, [2]);
+        assert_eq!(batch.corrupted_images.dims(), [2, 1, 28, 28]);
+        assert_eq!(batch.targets.dims(), [2]);
+        assert_eq!(batch.target.dims(), [2, 1, 28, 28]);
+        assert_eq!(batch.timesteps.dims(), [2]);
     }
 }

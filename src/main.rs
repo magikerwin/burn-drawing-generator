@@ -6,7 +6,7 @@ mod quickdraw;
 mod emnist;
 
 use burn::{
-    backend::{Autodiff, NdArray},
+    backend::{Autodiff, Flex},
     data::dataset::{vision::MnistDataset, Dataset},
     optim::AdamConfig,
 };
@@ -39,8 +39,8 @@ struct AppConfig {
 /// Shared state across the web server requests
 #[derive(Clone)]
 struct AppState {
-    model: Arc<std::sync::Mutex<crate::model::Model<NdArray>>>,
-    device: <NdArray as burn::prelude::Backend>::Device,
+    model: Arc<std::sync::Mutex<crate::model::Model<Flex>>>,
+    device: burn::tensor::Device<Flex>,
     config: AppConfig,
 }
 
@@ -197,7 +197,7 @@ async fn main() {
         // BRANCH A: RUN INTERACTIVE WEB SERVER
         // ==========================================
         println!("Loading model for web server (dataset: {})...", dataset_arg);
-        let device = Default::default(); // NdArray CPU device
+        let device = Default::default(); // Flex CPU device
         let model = Arc::new(std::sync::Mutex::new(load_model(artifact_dir, &device, num_classes)));
         
         let classes = if dataset_arg == "quickdraw" {
@@ -310,8 +310,8 @@ async fn main() {
                     true, // allow_horizontal_flip
                 );
             } else {
-                println!("Starting Quick, Draw! training on CPU (NdArray backend)...");
-                train::<Autodiff<NdArray>, _, _>(
+                println!("Starting Quick, Draw! training on CPU (Flex backend)...");
+                train::<Autodiff<Flex>, _, _>(
                     artifact_dir,
                     config,
                     Default::default(),
@@ -365,8 +365,8 @@ async fn main() {
                     false, // allow_horizontal_flip
                 );
             } else {
-                println!("Starting EMNIST Letters training on CPU (NdArray backend)...");
-                train::<Autodiff<NdArray>, _, _>(
+                println!("Starting EMNIST Letters training on CPU (Flex backend)...");
+                train::<Autodiff<Flex>, _, _>(
                     artifact_dir,
                     config,
                     Default::default(),
@@ -421,8 +421,8 @@ async fn main() {
                     false, // allow_horizontal_flip
                 );
             } else {
-                println!("Starting MNIST training on CPU (NdArray backend)...");
-                train::<Autodiff<NdArray>, _, _>(
+                println!("Starting MNIST training on CPU (Flex backend)...");
+                train::<Autodiff<Flex>, _, _>(
                     artifact_dir,
                     config,
                     Default::default(),
