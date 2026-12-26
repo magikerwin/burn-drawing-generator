@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use burn::{
-    backend::{Candle, NdArray},
+    backend::Flex,
     data::dataset::{
         vision::{MnistDataset, MnistItem},
         Dataset,
@@ -17,11 +17,11 @@ use burn::{
         BatchNorm, BatchNormConfig, Dropout, DropoutConfig, Linear, LinearConfig, PaddingConfig2d,
     },
     prelude::*,
-    record::{BinFileRecorder, FullPrecisionSettings, Recorder},
+    record::{BinBytesRecorder, FullPrecisionSettings, Recorder},
     tensor::activation::{relu, softmax},
 };
 
-type EvalBackend = Candle<f32, i64>;
+type EvalBackend = Flex;
 
 use rust::{
     emnist::{EmnistDataset, EMNIST_CLASSES},
@@ -40,16 +40,16 @@ const CLASSIFIER_RELEASE_TAG: &str = "v1.3.0";
 #[derive(Module, Debug)]
 struct SeparableConv2d<B: Backend> {
     depthwise: Conv2d<B>,
-    dw_bn: BatchNorm<B, 2>,
+    dw_bn: BatchNorm<B>,
     pointwise: Conv2d<B>,
-    pw_bn: BatchNorm<B, 2>,
+    pw_bn: BatchNorm<B>,
 }
 
 impl<B: Backend> SeparableConv2d<B> {
     fn new(device: &B::Device, in_channels: usize, out_channels: usize, stride: [usize; 2]) -> Self {
         let depthwise = Conv2dConfig::new([in_channels, in_channels], [3, 3])
             .with_stride(stride)
-            .with_padding(PaddingConfig2d::Explicit(1, 1))
+            .with_padding(PaddingConfig2d::Explicit(1, 1, 1, 1))
             .with_groups(in_channels)
             .init(device);
         let dw_bn = BatchNormConfig::new(in_channels).init(device);
@@ -79,13 +79,13 @@ impl<B: Backend> SeparableConv2d<B> {
 #[derive(Module, Debug)]
 struct ClassifierModel<B: Backend> {
     stem_conv: Conv2d<B>,
-    stem_bn: BatchNorm<B, 2>,
+    stem_bn: BatchNorm<B>,
     conv1: SeparableConv2d<B>,
     proj1: Conv2d<B>,
-    proj1_bn: BatchNorm<B, 2>,
+    proj1_bn: BatchNorm<B>,
     conv2: SeparableConv2d<B>,
     proj2: Conv2d<B>,
-    proj2_bn: BatchNorm<B, 2>,
+    proj2_bn: BatchNorm<B>,
     conv3: SeparableConv2d<B>,
     #[allow(dead_code)]
     dropout: Dropout,
@@ -96,7 +96,7 @@ impl<B: Backend> ClassifierModel<B> {
     fn new(device: &B::Device, num_classes: usize) -> Self {
         let stem_conv = Conv2dConfig::new([1, 24], [3, 3])
             .with_stride([1, 1])
-            .with_padding(PaddingConfig2d::Explicit(1, 1))
+            .with_padding(PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
         let stem_bn = BatchNormConfig::new(24).init(device);
 
@@ -144,7 +144,7 @@ impl<B: Backend> ClassifierModel<B> {
         let x = relu(y + x);
 
         let x = x.mean_dim(2).mean_dim(3);
-        let batch = x.shape().dims[0];
+        let batch = x.dims()[0];
         let features = x.reshape([batch, FEAT_DIM]);
         let logits = self.fc.forward(features.clone());
         (logits, features)
@@ -405,11 +405,152 @@ fn ensure_weight_file(path: &Path, download_url: &str) {
     file.write_all(&bytes).expect("Failed writing weight file");
 }
 
+fn upgrade_burn_016_classifier_bin(bytes: &[u8]) -> Option<Vec<u8>> {
+    fn read_varint(data: &[u8], pos: &mut usize) -> Option<u64> {
+        let b = *data.get(*pos)?;
+        *pos += 1;
+        match b {
+            0..=250 => Some(b as u64),
+            251 => {
+                let s = data.get(*pos..*pos + 2)?;
+                *pos += 2;
+                Some(u16::from_le_bytes([s[0], s[1]]) as u64)
+            }
+            252 => {
+                let s = data.get(*pos..*pos + 4)?;
+                *pos += 4;
+                Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as u64)
+            }
+            253 => {
+                let s = data.get(*pos..*pos + 8)?;
+                *pos += 8;
+                Some(u64::from_le_bytes([
+                    s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+                ]))
+            }
+            _ => None,
+        }
+    }
+    fn copy_varint(data: &[u8], pos: &mut usize, out: &mut Vec<u8>) -> Option<u64> {
+        let start = *pos;
+        let v = read_varint(data, pos)?;
+        out.extend_from_slice(&data[start..*pos]);
+        Some(v)
+    }
+    fn copy_str(data: &[u8], pos: &mut usize, out: &mut Vec<u8>) -> Option<()> {
+        let len = copy_varint(data, pos, out)? as usize;
+        let s = data.get(*pos..*pos + len)?;
+        *pos += len;
+        out.extend_from_slice(s);
+        Some(())
+    }
+    fn copy_zeros(data: &[u8], pos: &mut usize, out: &mut Vec<u8>, n: usize) -> Option<()> {
+        let s = data.get(*pos..*pos + n)?;
+        if !s.iter().all(|&b| b == 0) {
+            return None;
+        }
+        *pos += n;
+        out.extend_from_slice(s);
+        Some(())
+    }
+    fn trim_zeros(
+        data: &[u8],
+        pos: &mut usize,
+        out: &mut Vec<u8>,
+        old_n: usize,
+        new_n: usize,
+    ) -> Option<()> {
+        let s = data.get(*pos..*pos + old_n)?;
+        if !s.iter().all(|&b| b == 0) {
+            return None;
+        }
+        *pos += old_n;
+        out.resize(out.len() + new_n, 0);
+        Some(())
+    }
+    fn copy_param(data: &[u8], pos: &mut usize, out: &mut Vec<u8>) -> Option<()> {
+        copy_str(data, pos, out)?;
+        let blen = copy_varint(data, pos, out)? as usize;
+        let b = data.get(*pos..*pos + blen)?;
+        *pos += blen;
+        out.extend_from_slice(b);
+        let nd = copy_varint(data, pos, out)? as usize;
+        for _ in 0..nd {
+            copy_varint(data, pos, out)?;
+        }
+        copy_varint(data, pos, out)?;
+        Some(())
+    }
+    fn copy_opt_param(data: &[u8], pos: &mut usize, out: &mut Vec<u8>) -> Option<()> {
+        let tag = *data.get(*pos)?;
+        *pos += 1;
+        out.push(tag);
+        match tag {
+            0 => Some(()),
+            1 => copy_param(data, pos, out),
+            _ => None,
+        }
+    }
+    fn copy_conv2d(data: &[u8], pos: &mut usize, out: &mut Vec<u8>) -> Option<()> {
+        copy_param(data, pos, out)?;
+        copy_opt_param(data, pos, out)?;
+        trim_zeros(data, pos, out, 8, 5)
+    }
+    fn copy_bn(data: &[u8], pos: &mut usize, out: &mut Vec<u8>) -> Option<()> {
+        copy_param(data, pos, out)?;
+        copy_param(data, pos, out)?;
+        copy_param(data, pos, out)?;
+        copy_param(data, pos, out)?;
+        copy_zeros(data, pos, out, 2)
+    }
+    fn copy_sep(data: &[u8], pos: &mut usize, out: &mut Vec<u8>) -> Option<()> {
+        copy_conv2d(data, pos, out)?;
+        copy_bn(data, pos, out)?;
+        copy_conv2d(data, pos, out)?;
+        copy_bn(data, pos, out)
+    }
+
+    let mut pos = 0usize;
+    let mut out = Vec::with_capacity(bytes.len());
+    copy_str(bytes, &mut pos, &mut out)?;
+    copy_str(bytes, &mut pos, &mut out)?;
+    copy_str(bytes, &mut pos, &mut out)?;
+    let ver_len = read_varint(bytes, &mut pos)? as usize;
+    let ver = core::str::from_utf8(bytes.get(pos..pos + ver_len)?).ok()?;
+    pos += ver_len;
+    if !ver.starts_with("0.16.") {
+        return None;
+    }
+    const NEW_VER: &[u8] = b"0.21.0";
+    out.push(NEW_VER.len() as u8);
+    out.extend_from_slice(NEW_VER);
+    copy_str(bytes, &mut pos, &mut out)?;
+
+    // ClassifierModel field order
+    copy_conv2d(bytes, &mut pos, &mut out)?; // stem_conv
+    copy_bn(bytes, &mut pos, &mut out)?; // stem_bn
+    copy_sep(bytes, &mut pos, &mut out)?; // conv1
+    copy_conv2d(bytes, &mut pos, &mut out)?; // proj1
+    copy_bn(bytes, &mut pos, &mut out)?; // proj1_bn
+    copy_sep(bytes, &mut pos, &mut out)?; // conv2
+    copy_conv2d(bytes, &mut pos, &mut out)?; // proj2
+    copy_bn(bytes, &mut pos, &mut out)?; // proj2_bn
+    copy_sep(bytes, &mut pos, &mut out)?; // conv3
+    copy_zeros(bytes, &mut pos, &mut out, 1)?; // dropout
+    copy_param(bytes, &mut pos, &mut out)?; // fc.weight
+    copy_opt_param(bytes, &mut pos, &mut out)?; // fc.bias
+
+    if pos != bytes.len() {
+        return None;
+    }
+    Some(out)
+}
+
 fn load_generator(
     dataset: &str,
     num_classes: usize,
     use_release_gen: bool,
-    device: &<EvalBackend as Backend>::Device,
+    device: &burn::tensor::Device<EvalBackend>,
 ) -> (GeneratorModel<EvalBackend>, PathBuf) {
     let local_trained = PathBuf::from(format!("./target/{dataset}-model/model.bin"));
     let gen_path = if !use_release_gen && local_trained.exists() {
@@ -427,9 +568,12 @@ fn load_generator(
         cached
     };
 
-    let recorder = BinFileRecorder::<FullPrecisionSettings>::new();
+    let raw_bytes = fs::read(&gen_path)
+        .unwrap_or_else(|e| panic!("Failed reading generator weights {:?}: {:?}", gen_path, e));
+    let bytes = model_shared::upgrade_burn_016_generator_bin(&raw_bytes).unwrap_or(raw_bytes);
+    let recorder = BinBytesRecorder::<FullPrecisionSettings>::default();
     let record = recorder
-        .load(gen_path.clone(), device)
+        .load(bytes, device)
         .unwrap_or_else(|e| panic!("Failed loading generator weights {:?}: {:?}", gen_path, e));
     let model = GeneratorModel::<EvalBackend>::new(device, num_classes).load_record(record);
     (model, gen_path)
@@ -438,7 +582,7 @@ fn load_generator(
 fn load_classifier(
     dataset: &str,
     num_classes: usize,
-    device: &<EvalBackend as Backend>::Device,
+    device: &burn::tensor::Device<EvalBackend>,
 ) -> ClassifierModel<EvalBackend> {
     let cached = PathBuf::from(format!("./target/eval_weights/classifier/{dataset}-model.bin"));
     let url = format!(
@@ -446,9 +590,12 @@ fn load_classifier(
     );
     ensure_weight_file(&cached, &url);
 
-    let recorder = BinFileRecorder::<FullPrecisionSettings>::new();
+    let raw_bytes = fs::read(&cached)
+        .unwrap_or_else(|e| panic!("Failed reading classifier weights {:?}: {:?}", cached, e));
+    let bytes = upgrade_burn_016_classifier_bin(&raw_bytes).unwrap_or(raw_bytes);
+    let recorder = BinBytesRecorder::<FullPrecisionSettings>::default();
     let record = recorder
-        .load(cached.clone(), device)
+        .load(bytes, device)
         .unwrap_or_else(|e| panic!("Failed loading classifier weights {:?}: {:?}", cached, e));
     ClassifierModel::<EvalBackend>::new(device, num_classes).load_record(record)
 }
@@ -460,7 +607,7 @@ fn classify_batch_with_features(
     classifier: &ClassifierModel<EvalBackend>,
     dataset: &str,
     pixels_batch: &[Vec<f32>],
-    device: &<EvalBackend as Backend>::Device,
+    device: &burn::tensor::Device<EvalBackend>,
 ) -> (Vec<Vec<f32>>, Vec<[f32; FEAT_DIM]>) {
     let batch_size = pixels_batch.len();
     let normalize_to_one = dataset == "quickdraw";
@@ -474,7 +621,7 @@ fn classify_batch_with_features(
         .reshape([batch_size, 1, 28, 28]);
     let (logits, features) = classifier.forward_with_features(tensor);
 
-    let num_classes = logits.shape().dims[1];
+    let num_classes = logits.dims()[1];
     let probs_flat = softmax(logits, 1)
         .into_data()
         .into_vec::<f32>()
@@ -593,8 +740,7 @@ fn evaluate_dataset(
     real_samples: usize,
     fid_json: Option<&str>,
 ) -> DatasetSummary {
-    let device = <EvalBackend as Backend>::Device::default();
-    let ndarray_device = <NdArray as Backend>::Device::default();
+    let device = burn::tensor::Device::<EvalBackend>::default();
     let classes: Vec<String> = match dataset {
         "mnist" => (0..10).map(|i| i.to_string()).collect(),
         "emnist" => EMNIST_CLASSES.iter().map(|s| s.to_string()).collect(),
@@ -648,17 +794,12 @@ fn evaluate_dataset(
                 .wrapping_mul(1_000_003)
                 .wrapping_add((class_id as u64) * 10_007)
                 .wrapping_add(sample_idx as u64);
-            NdArray::<f32>::seed(sample_seed);
-            let noise_floats = Tensor::<NdArray, 4>::random(
+            EvalBackend::seed(&device, sample_seed);
+            let x_init = Tensor::<EvalBackend, 4>::random(
                 [1, 1, 28, 28],
                 burn::tensor::Distribution::Normal(0.0, 1.0),
-                &ndarray_device,
-            )
-            .into_data()
-            .into_vec::<f32>()
-            .unwrap();
-            let x_init = Tensor::<EvalBackend, 1>::from_floats(noise_floats.as_slice(), &device)
-                .reshape([1, 1, 28, 28]);
+                &device,
+            );
             jobs.push((class_id, sample_idx, x_init));
         }
     }

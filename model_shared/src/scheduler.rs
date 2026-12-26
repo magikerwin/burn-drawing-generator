@@ -70,7 +70,7 @@ impl DDIMScheduler {
     /// timesteps shape: [B] containing index of steps (0..num_train_timesteps)
     pub fn add_noise<B: Backend>(&self, x0: Tensor<B, 4>, noise: Tensor<B, 4>, timesteps: Tensor<B, 1, Int>) -> Tensor<B, 4> {
         let device = x0.device();
-        let batch_size = x0.shape().dims[0];
+        let batch_size = x0.dims()[0];
         
         // Extract alpha_cumprod for the batch of timesteps (handling i64 on CPU and i32 on GPU)
         let data = timesteps.into_data();
@@ -115,7 +115,7 @@ impl DDIMScheduler {
         noise: Tensor<B, 4>,
         timesteps: Tensor<B, 1>,
     ) -> Tensor<B, 4> {
-        let batch_size = x0.shape().dims[0];
+        let batch_size = x0.dims()[0];
         
         // Map integer timesteps [0..1000] to float range [0.0..1.0]
         let t_float = timesteps.div_scalar(1000.0);
@@ -166,7 +166,7 @@ impl DDIMScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::backend::NdArray;
+    use burn::backend::Flex;
 
     #[test]
     fn test_add_noise() {
@@ -174,18 +174,18 @@ mod tests {
         let scheduler = DDIMScheduler::new(1000, 1e-4, 0.02);
         
         // Create dummy clean image (all 1.0s) of shape [1, 1, 28, 28]
-        let x0 = Tensor::<NdArray, 4>::ones([1, 1, 28, 28], &device);
-        let noise = Tensor::<NdArray, 4>::zeros([1, 1, 28, 28], &device); // No noise
+        let x0 = Tensor::<Flex, 4>::ones([1, 1, 28, 28], &device);
+        let noise = Tensor::<Flex, 4>::zeros([1, 1, 28, 28], &device); // No noise
         
         // Test step 0
-        let t0 = Tensor::<NdArray, 1, Int>::from_ints([0], &device);
+        let t0 = Tensor::<Flex, 1, Int>::from_ints([0], &device);
         let noisy0 = scheduler.add_noise(x0.clone(), noise.clone(), t0);
         let val0 = noisy0.into_data().into_vec::<f32>().unwrap()[0];
         // At t=0, alpha_cumprod is close to 1.0, so noisy image should be close to 1.0
         assert!((val0 - scheduler.alphas_cumprod[0].sqrt()).abs() < 1e-5);
         
         // Test step 999
-        let t999 = Tensor::<NdArray, 1, Int>::from_ints([999], &device);
+        let t999 = Tensor::<Flex, 1, Int>::from_ints([999], &device);
         let noisy999 = scheduler.add_noise(x0, noise, t999);
         let val999 = noisy999.into_data().into_vec::<f32>().unwrap()[0];
         // At t=999, alpha_cumprod is very small, so noisy image should be close to 0.0 (since noise is zero)
@@ -197,8 +197,8 @@ mod tests {
         let device = Default::default();
         let scheduler = DDIMScheduler::new(1000, 1e-4, 0.02);
         
-        let x_t = Tensor::<NdArray, 4>::ones([1, 1, 28, 28], &device);
-        let model_output = Tensor::<NdArray, 4>::ones([1, 1, 28, 28], &device) * 0.1;
+        let x_t = Tensor::<Flex, 4>::ones([1, 1, 28, 28], &device);
+        let model_output = Tensor::<Flex, 4>::ones([1, 1, 28, 28], &device) * 0.1;
         let prev = scheduler.step(x_t, model_output, 10, Some(9));
         let prev_vec = prev.into_data().into_vec::<f32>().unwrap();
         assert_eq!(prev_vec.len(), 784);

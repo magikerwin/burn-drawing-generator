@@ -73,8 +73,7 @@ impl<B: Backend> ClassEmbedding<B> {
     }
 
     pub fn forward(&self, class_ids: Tensor<B, 1, Int>) -> Tensor<B, 2> {
-        let shape = class_ids.shape();
-        let batch_size = shape.dims[0];
+        let batch_size = class_ids.dims()[0];
         
         // Expose to 2D for Embedding layer
         let x = class_ids.unsqueeze_dim::<2>(1); // [B, 1]
@@ -100,14 +99,14 @@ pub struct UNetBlock<B: Backend> {
 impl<B: Backend> UNetBlock<B> {
     pub fn new(device: &B::Device, in_channels: usize, out_channels: usize, cond_dim: usize) -> Self {
         let conv1 = Conv2dConfig::new([in_channels, out_channels], [3, 3])
-            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1))
+            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
         
         let num_groups = usize::min(8, out_channels);
         let norm1 = GroupNormConfig::new(num_groups, out_channels).init(device);
         
         let conv2 = Conv2dConfig::new([out_channels, out_channels], [3, 3])
-            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1))
+            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
         
         let norm2 = GroupNormConfig::new(num_groups, out_channels).init(device);
@@ -136,8 +135,8 @@ impl<B: Backend> UNetBlock<B> {
         let mut h = h.clone() * sigmoid(h); // SiLU
         
         // Add time/class conditioning embedding
-        let batch_size = x.shape().dims[0];
-        let out_channels = h.shape().dims[1];
+        let batch_size = x.dims()[0];
+        let out_channels = h.dims()[1];
         let cond_proj = self.time_mlp.forward(cond)
             .reshape([batch_size, out_channels, 1, 1]);
         h = h + cond_proj;
@@ -176,11 +175,7 @@ impl<B: Backend> SelfAttention<B> {
     }
 
     pub fn forward(&self, x: Tensor<B, 4>) -> Tensor<B, 4> {
-        let shape = x.shape();
-        let batch_size = shape.dims[0];
-        let channels = shape.dims[1];
-        let h = shape.dims[2];
-        let w = shape.dims[3];
+        let [batch_size, channels, h, w] = x.dims();
         let n = h * w;
 
         // Flatten spatial dimensions [B, C, H, W] -> [B, C, N] and transpose to [B, N, C]
@@ -248,21 +243,21 @@ impl<B: Backend> UNet<B> {
         let class_embed = ClassEmbedding::new(device, num_classes, base_dim);
         
         let conv_in = Conv2dConfig::new([1, base_dim], [3, 3])
-            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1))
+            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
         
         let down_block1 = UNetBlock::new(device, base_dim, base_dim, cond_dim);
         
         let downsample1 = Conv2dConfig::new([base_dim, base_dim * 2], [3, 3])
             .with_stride([2, 2])
-            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1))
+            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
         
         let down_block2 = UNetBlock::new(device, base_dim * 2, base_dim * 2, cond_dim);
         
         let downsample2 = Conv2dConfig::new([base_dim * 2, base_dim * 4], [3, 3])
             .with_stride([2, 2])
-            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1))
+            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
         
         let bottleneck_block = UNetBlock::new(device, base_dim * 4, base_dim * 4, cond_dim);
@@ -286,7 +281,7 @@ impl<B: Backend> UNet<B> {
         let up_block2 = UNetBlock::new(device, base_dim * 2, base_dim, cond_dim);
         
         let conv_out = Conv2dConfig::new([base_dim, 1], [3, 3])
-            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1))
+            .with_padding(burn::nn::PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
         
         Self {
@@ -342,14 +337,14 @@ impl<B: Backend> UNet<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::backend::NdArray;
+    use burn::backend::Flex;
 
     #[test]
     fn test_self_attention_shapes() {
         let device = Default::default();
-        let attn = SelfAttention::<NdArray>::new(&device, 32);
-        let input = Tensor::<NdArray, 4>::random([2, 32, 7, 7], burn::tensor::Distribution::Default, &device);
+        let attn = SelfAttention::<Flex>::new(&device, 32);
+        let input = Tensor::<Flex, 4>::random([2, 32, 7, 7], burn::tensor::Distribution::Default, &device);
         let output = attn.forward(input.clone());
-        assert_eq!(output.shape().dims, input.shape().dims);
+        assert_eq!(output.dims(), input.dims());
     }
 }

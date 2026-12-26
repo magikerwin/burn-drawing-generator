@@ -1,12 +1,12 @@
 use crate::model::Model;
 use burn::{
-    backend::NdArray,
+    backend::Flex,
     prelude::*,
     record::{CompactRecorder, Recorder},
 };
 
 /// Loads the trained model weights from the artifact directory and returns the Model.
-pub fn load_model(artifact_dir: &str, device: &<NdArray as Backend>::Device, num_classes: usize) -> Model<NdArray> {
+pub fn load_model(artifact_dir: &str, device: &burn::tensor::Device<Flex>, num_classes: usize) -> Model<Flex> {
     let recorder = CompactRecorder::new();
     
     // Load the saved weights using the compact recorder
@@ -15,7 +15,7 @@ pub fn load_model(artifact_dir: &str, device: &<NdArray as Backend>::Device, num
         .expect("Failed to load model parameters");
 
     // Reconstruct the model architecture and load the weights
-    Model::<NdArray>::new(device, num_classes).load_record(record)
+    Model::<Flex>::new(device, num_classes).load_record(record)
 }
 
 /// Helper function to convert a 4D image tensor in [-1, 1] range to a 1D pixel array in [0, 255] range.
@@ -32,8 +32,8 @@ fn tensor_to_pixels<B: Backend>(tensor: Tensor<B, 4>) -> Vec<f32> {
 /// Generates a drawing using the iterative DDIM or Flow Matching reverse process.
 /// Returns a history of intermediate images (each flattened to 784 pixels in [0, 255] range).
 pub fn generate_image_steps(
-    model: &Model<NdArray>,
-    device: &<NdArray as Backend>::Device,
+    model: &Model<Flex>,
+    device: &burn::tensor::Device<Flex>,
     class_id: usize,
     num_steps: usize,
     schedule: &str,
@@ -44,13 +44,13 @@ pub fn generate_image_steps(
     let scheduler = model_shared::DDIMScheduler::new(1000, 1e-4, 0.02);
     
     // Start with random Gaussian noise x_T ~ N(0, I)
-    let mut x_t = Tensor::<NdArray, 4>::random(
+    let mut x_t = Tensor::<Flex, 4>::random(
         [1, 1, 28, 28],
         burn::tensor::Distribution::Normal(0.0, 1.0),
         device,
     );
     
-    let class_ids = Tensor::<NdArray, 1, Int>::from_ints([class_id as i32], device);
+    let class_ids = Tensor::<Flex, 1, Int>::from_ints([class_id as i32], device);
     
     // --- EDUCATIONAL: CLASSIFIER-FREE GUIDANCE (CFG) FORWARD PASS ---
     // Classifier-Free Guidance (CFG) shifts the model's prediction away from an unconditional baseline.
@@ -60,11 +60,11 @@ pub fn generate_image_steps(
     // We then extrapolate:
     //   guided_out = uncond_out + cfg_scale * (cond_out - uncond_out)
     // When cfg_scale is 1.0, we bypass this and run standard conditional inference.
-    let unet_forward = |x: Tensor<NdArray, 4>, t_tensor: Tensor<NdArray, 1>, current_cfg: f32| -> Tensor<NdArray, 4> {
+    let unet_forward = |x: Tensor<Flex, 4>, t_tensor: Tensor<Flex, 1>, current_cfg: f32| -> Tensor<Flex, 4> {
         if current_cfg == 1.0 {
             model.unet.forward(x, t_tensor, class_ids.clone())
         } else {
-            let class_ids_uncond = Tensor::<NdArray, 1, Int>::from_ints([model.unet.num_classes as i32], device);
+            let class_ids_uncond = Tensor::<Flex, 1, Int>::from_ints([model.unet.num_classes as i32], device);
             let out_cond = model.unet.forward(x.clone(), t_tensor.clone(), class_ids.clone());
             let out_uncond = model.unet.forward(x, t_tensor, class_ids_uncond);
             out_uncond.clone() + (out_cond - out_uncond).mul_scalar(current_cfg)
@@ -100,13 +100,13 @@ pub fn generate_image_steps(
             // Flow Matching integrates exact continuous intervals from t=1.0 to t=0.0
             let dt = s_curr - s_next;
             let t_unet = (s_curr * 1000.0).min(999.0);
-            let timesteps = Tensor::<NdArray, 1>::from_floats([t_unet], device);
+            let timesteps = Tensor::<Flex, 1>::from_floats([t_unet], device);
             let out_1 = unet_forward(x_t.clone(), timesteps, step_cfg);
             
             if sampler == "heun" && i + 1 < n_steps {
                 let x_prev_pred = x_t.clone() - out_1.clone().mul_scalar(dt);
                 let prev_t_unet = (s_next * 1000.0).min(999.0);
-                let prev_timesteps = Tensor::<NdArray, 1>::from_floats([prev_t_unet], device);
+                let prev_timesteps = Tensor::<Flex, 1>::from_floats([prev_t_unet], device);
                 let out_2 = unet_forward(x_prev_pred, prev_timesteps, next_step_cfg);
                 let v_avg = (out_1 + out_2).mul_scalar(0.5);
                 x_t = x_t.clone() - v_avg.mul_scalar(dt);
@@ -121,7 +121,7 @@ pub fn generate_image_steps(
             } else {
                 None
             };
-            let timesteps = Tensor::<NdArray, 1>::from_floats([t as f32], device);
+            let timesteps = Tensor::<Flex, 1>::from_floats([t as f32], device);
             let epsilon_1 = unet_forward(x_t.clone(), timesteps, step_cfg);
             
             if sampler == "heun" && prev_t.is_some() {
@@ -135,7 +135,7 @@ pub fn generate_image_steps(
                     .div_scalar(alpha_t.sqrt());
                 let x_prev_pred = x0_1.clone().mul_scalar(alpha_prev.sqrt())
                     + epsilon_1.clone().mul_scalar(beta_prev.sqrt());
-                let prev_timesteps = Tensor::<NdArray, 1>::from_floats([prev_t_val as f32], device);
+                let prev_timesteps = Tensor::<Flex, 1>::from_floats([prev_t_val as f32], device);
                 let epsilon_2 = unet_forward(x_prev_pred.clone(), prev_timesteps, next_step_cfg);
                 let x0_2 = (x_prev_pred - epsilon_2.clone().mul_scalar(beta_prev.sqrt()))
                     .div_scalar(alpha_prev.sqrt());
@@ -157,6 +157,7 @@ pub fn generate_image_steps(
 /// Batched final-frame generation from pre-sampled initial noise `x_init` [B, 1, 28, 28].
 /// Uses the exact same schedule, CFG schedule, and solver math as `generate_image_steps`,
 /// while batching all B samples (and conditional + unconditional CFG passes) together.
+#[allow(dead_code)]
 pub fn generate_batch_from_noise<B: Backend>(
     model: &Model<B>,
     device: &B::Device,
@@ -169,7 +170,7 @@ pub fn generate_batch_from_noise<B: Backend>(
     cfg_scale: f32,
 ) -> Vec<Vec<f32>> {
     let batch_size = class_ids_slice.len();
-    assert_eq!(x_t.shape().dims, [batch_size, 1, 28, 28]);
+    assert_eq!(x_t.dims(), [batch_size, 1, 28, 28]);
 
     let scheduler = model_shared::DDIMScheduler::new(1000, 1e-4, 0.02);
     let cond_ints: Vec<i32> = class_ids_slice.iter().map(|&c| c as i32).collect();
@@ -286,12 +287,12 @@ pub fn render_ascii(pixels: &[f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::backend::NdArray;
+    use burn::backend::Flex;
 
     #[test]
     fn test_generate_image_steps() {
         let device = Default::default();
-        let model = Model::<NdArray>::new(&device, 10);
+        let model = Model::<Flex>::new(&device, 10);
         
         // Generate with 5 steps for test performance (DDPM mode)
         let history = generate_image_steps(&model, &device, 3, 5, "linear", "ddim", "noise", 1.0);

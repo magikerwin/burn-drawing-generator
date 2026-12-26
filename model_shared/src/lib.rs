@@ -1,6 +1,8 @@
+pub mod compat;
 pub mod unet;
 pub mod scheduler;
 
+pub use compat::upgrade_burn_016_generator_bin;
 pub use unet::UNet;
 pub use scheduler::DDIMScheduler;
 

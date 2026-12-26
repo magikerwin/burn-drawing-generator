@@ -15,12 +15,21 @@ use burn::{
     tensor::backend::AutodiffBackend,
     train::{
         metric::{LossMetric, LearningRateMetric},
-        LearnerBuilder, RegressionOutput, TrainOutput, TrainStep, ValidStep,
+        ExecutionStrategy, InferenceStep, Learner, RegressionOutput, SupervisedTraining,
+        TrainOutput, TrainStep, TrainingStrategy,
     },
 };
 
+/// Local newtype around `model_shared::Model` to satisfy Rust's orphan rule
+/// for Burn 0.21's `TrainStep` and `InferenceStep` traits.
+/// Always unwrap `.inner` before saving so weights match `Model<B>` directly.
+#[derive(Module, Debug)]
+struct TrainableModel<B: Backend> {
+    inner: Model<B>,
+}
+
 /// Configuration struct holding the training hyperparameters.
-#[derive(Config)]
+#[derive(Config, Debug)]
 pub struct TrainingConfig {
     #[config(default = 5)]
     pub num_epochs: usize,      // Number of epochs to train for
@@ -72,13 +81,13 @@ pub fn train<B: AutodiffBackend, D1, D2>(
     config.save(&config_path).expect("Save config failed");
 
     // Set the backend random seed for reproducible initialization and shuffling
-    B::seed(config.seed);
+    B::seed(&device, config.seed);
 
     // Initialize the batcher for training data, passing target type and num_classes
-    let batcher_train = MnistBatcher::<B>::new(device.clone(), true, allow_horizontal_flip, config.prediction_type.clone(), num_classes);
+    let batcher_train = MnistBatcher::new(true, allow_horizontal_flip, config.prediction_type.clone(), num_classes);
     
     // Initialize the batcher for validation data, passing target type and num_classes
-    let batcher_valid = MnistBatcher::<B::InnerBackend>::new(device.clone(), false, false, config.prediction_type.clone(), num_classes);
+    let batcher_valid = MnistBatcher::new(false, false, config.prediction_type.clone(), num_classes);
 
     // Configure the Cosine Annealing Learning Rate Scheduler
     let steps_per_epoch = (train_dataset.len() + config.batch_size - 1) / config.batch_size;
@@ -97,6 +106,7 @@ pub fn train<B: AutodiffBackend, D1, D2>(
         .batch_size(config.batch_size)
         .shuffle(config.seed)
         .num_workers(config.num_workers)
+        .set_device(device.clone())
         .build(train_dataset);
 
     // Build the validation DataLoader
@@ -104,24 +114,28 @@ pub fn train<B: AutodiffBackend, D1, D2>(
         .batch_size(config.batch_size)
         .shuffle(config.seed)
         .num_workers(config.num_workers)
+        .set_device(device.clone())
         .build(valid_dataset);
 
-    // Configure and build the training driver (Learner)
-    let learner = LearnerBuilder::new(artifact_dir)
-        .metric_train_numeric(LossMetric::new())      // Track training loss
-        .metric_valid_numeric(LossMetric::new())      // Track validation loss
-        .metric_train_numeric(LearningRateMetric::new()) // Track learning rate during training
-        .with_file_checkpointer(CompactRecorder::new()) // Save training checkpointers on disk
-        .devices(vec![device.clone()])
-        .num_epochs(config.num_epochs)
-        .build(
-            Model::<B>::new(&device, num_classes), // Instantiate the Model wrapping UNet
-            config.optimizer.init(),  // Initialize the optimizer state
-            lr_scheduler,    // Cosine learning rate scheduler
-        );
+    // Configure and launch supervised training
+    let training = SupervisedTraining::new(artifact_dir, dataloader_train, dataloader_valid)
+        .metric_train_numeric(LossMetric::new())          // Track training loss
+        .metric_valid_numeric(LossMetric::new())          // Track validation loss
+        .metric_train_numeric(LearningRateMetric::new())  // Track learning rate during training
+        .with_file_checkpointer(CompactRecorder::new())   // Save training checkpointers on disk
+        .with_training_strategy(TrainingStrategy::Default(ExecutionStrategy::SingleDevice(
+            device.clone(),
+        )))
+        .num_epochs(config.num_epochs);
 
-    // Start the training and validation loops
-    let model_trained = learner.fit(dataloader_train, dataloader_valid);
+    let result = training.launch(Learner::new(
+        TrainableModel {
+            inner: Model::<B>::new(&device, num_classes),
+        },
+        config.optimizer.init(), // Initialize the optimizer state
+        lr_scheduler,            // Cosine learning rate scheduler
+    ));
+    let model_trained = result.model.inner;
 
     // Save the final trained model parameters (weights and biases) to disk
     model_trained
@@ -134,10 +148,13 @@ pub fn train<B: AutodiffBackend, D1, D2>(
         .expect("Model saving with BinFileRecorder failed");
 }
 
-/// Implement the TrainStep trait for the Model to specify how it performs a single training iteration.
-impl<B: AutodiffBackend> TrainStep<MnistBatch<B>, RegressionOutput<B>> for Model<B> {
+/// Implement the TrainStep trait for TrainableModel to specify a single training iteration.
+impl<B: AutodiffBackend> TrainStep for TrainableModel<B> {
+    type Input = MnistBatch<B>;
+    type Output = RegressionOutput<B>;
+
     fn step(&self, batch: MnistBatch<B>) -> TrainOutput<RegressionOutput<B>> {
-        let output = self.unet.forward(
+        let output = self.inner.unet.forward(
             batch.corrupted_images,
             batch.timesteps,
             batch.targets,
@@ -160,10 +177,13 @@ impl<B: AutodiffBackend> TrainStep<MnistBatch<B>, RegressionOutput<B>> for Model
     }
 }
 
-/// Implement the ValidStep trait for the Model to specify how it evaluates validation data.
-impl<B: Backend> ValidStep<MnistBatch<B>, RegressionOutput<B>> for Model<B> {
+/// Implement the InferenceStep trait for TrainableModel to evaluate validation data.
+impl<B: Backend> InferenceStep for TrainableModel<B> {
+    type Input = MnistBatch<B>;
+    type Output = RegressionOutput<B>;
+
     fn step(&self, batch: MnistBatch<B>) -> RegressionOutput<B> {
-        let output = self.unet.forward(
+        let output = self.inner.unet.forward(
             batch.corrupted_images,
             batch.timesteps,
             batch.targets,
@@ -185,14 +205,14 @@ impl<B: Backend> ValidStep<MnistBatch<B>, RegressionOutput<B>> for Model<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use burn::backend::{Autodiff, NdArray};
+    use burn::backend::{Autodiff, Flex};
     use burn::data::dataset::{vision::MnistItem, InMemDataset};
 
     #[test]
     fn test_train() {
         let artifact_dir = "./target/test-mnist-model";
         std::fs::remove_dir_all(artifact_dir).ok(); // Clean up any leftovers from previous aborted runs
-        type TestBackend = Autodiff<NdArray>;
+        type TestBackend = Autodiff<Flex>;
         let device = Default::default();
 
         // 1. Create a tiny mock dataset in memory (2 items)
