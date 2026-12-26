@@ -10,7 +10,7 @@ use burn::{
     data::dataset::{vision::MnistDataset, Dataset},
     optim::AdamConfig,
 };
-use crate::training::{train, TrainingConfig};
+use crate::training::{train_with_options, TrainRunOptions, TrainingConfig};
 use crate::inference::{load_model, generate_image_steps, render_ascii};
 
 use axum::{
@@ -63,7 +63,7 @@ struct SseStepPayload {
 }
 
 /// Helper function to load the model's prediction target configuration from config.json.
-/// If config.json does not exist or lacks the parameter, defaults to DDPM/DDIM ("noise").
+/// If config.json does not exist or lacks the parameter, defaults to Flow Matching ("velocity").
 fn get_prediction_type_from_config(artifact_dir: &str) -> String {
     let config_path = format!("{artifact_dir}/config.json");
     if let Ok(content) = std::fs::read_to_string(config_path) {
@@ -73,7 +73,7 @@ fn get_prediction_type_from_config(artifact_dir: &str) -> String {
             }
         }
     }
-    "noise".to_string()
+    "velocity".to_string()
 }
 
 /// Handler that serves the HTML drawing canvas frontend page
@@ -153,6 +153,7 @@ async fn main() {
     let run_inference = args.contains(&"--predict".to_string());
     let run_server = args.contains(&"--serve".to_string());
     let run_gpu = args.contains(&"--gpu".to_string());
+    let resume_arg = args.contains(&"--resume".to_string());
 
     let dataset_arg = args.iter()
         .position(|arg| arg == "--dataset")
@@ -164,15 +165,40 @@ async fn main() {
         .position(|arg| arg == "--prediction-type")
         .and_then(|pos| args.get(pos + 1))
         .map(|s| s.as_str())
-        .unwrap_or("noise");
+        .unwrap_or("velocity");
 
     let epochs_arg = args.iter()
         .position(|arg| arg == "--epochs")
         .and_then(|pos| args.get(pos + 1))
         .and_then(|s| s.parse::<usize>().ok());
 
+    let batch_size_arg = args.iter()
+        .position(|arg| arg == "--batch-size")
+        .and_then(|pos| args.get(pos + 1))
+        .and_then(|s| s.parse::<usize>().ok());
+
     let lr_arg = args.iter()
         .position(|arg| arg == "--lr")
+        .and_then(|pos| args.get(pos + 1))
+        .and_then(|s| s.parse::<f64>().ok());
+
+    let ema_decay_arg = args.iter()
+        .position(|arg| arg == "--ema-decay")
+        .and_then(|pos| args.get(pos + 1))
+        .and_then(|s| s.parse::<f32>().ok());
+
+    let samples_per_class_arg = args.iter()
+        .position(|arg| arg == "--samples-per-class")
+        .and_then(|pos| args.get(pos + 1))
+        .and_then(|s| s.parse::<usize>().ok());
+
+    let classes_arg = args.iter()
+        .position(|arg| arg == "--classes")
+        .and_then(|pos| args.get(pos + 1))
+        .map(|s| s.as_str());
+
+    let max_minutes_arg = args.iter()
+        .position(|arg| arg == "--max-minutes")
         .and_then(|pos| args.get(pos + 1))
         .and_then(|s| s.parse::<f64>().ok());
 
@@ -184,13 +210,19 @@ async fn main() {
         10
     };
 
-    let artifact_dir = if dataset_arg == "quickdraw" {
+    let default_artifact_dir = if dataset_arg == "quickdraw" {
         "./target/quickdraw-model"
     } else if dataset_arg == "emnist" {
         "./target/emnist-model"
     } else {
         "./target/mnist-model"
     };
+
+    let artifact_dir = args.iter()
+        .position(|arg| arg == "--artifact-dir")
+        .and_then(|pos| args.get(pos + 1))
+        .map(|s| s.as_str())
+        .unwrap_or(default_artifact_dir);
 
     if run_server {
         // ==========================================
@@ -290,17 +322,55 @@ async fn main() {
         if let Some(epochs) = epochs_arg {
             config.num_epochs = epochs;
         }
+        if let Some(batch_size) = batch_size_arg {
+            config.batch_size = batch_size;
+        }
         if let Some(lr) = lr_arg {
             config.learning_rate = lr;
         }
+        if let Some(ema_decay) = ema_decay_arg {
+            config.ema_decay = ema_decay;
+        }
+
+        let run_options = TrainRunOptions {
+            resume: resume_arg,
+            max_minutes: max_minutes_arg,
+        };
 
         if dataset_arg == "quickdraw" {
-            let train_dataset = quickdraw::QuickDrawDataset::new(true, quickdraw::TRAIN_SAMPLES_PER_CLASS);
-            let valid_dataset = quickdraw::QuickDrawDataset::new(false, quickdraw::VAL_SAMPLES_PER_CLASS);
+            let class_subset: Option<Vec<usize>> = classes_arg.map(|csv| {
+                let mut ids = Vec::new();
+                for name in csv.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    let id = quickdraw::QUICKDRAW_CLASSES
+                        .iter()
+                        .position(|&c| c.eq_ignore_ascii_case(name))
+                        .unwrap_or_else(|| panic!("Unknown Quick, Draw! class '{}'", name));
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                assert!(!ids.is_empty(), "--classes list must not be empty");
+                ids
+            });
+            let train_per_class = samples_per_class_arg.unwrap_or(quickdraw::TRAIN_SAMPLES_PER_CLASS);
+            let (train_dataset, valid_dataset) = match class_subset.as_deref() {
+                Some(subset) => (
+                    quickdraw::QuickDrawDataset::new_for_classes(true, train_per_class, Some(subset)),
+                    quickdraw::QuickDrawDataset::new_for_classes(
+                        false,
+                        quickdraw::VAL_SAMPLES_PER_CLASS,
+                        Some(subset),
+                    ),
+                ),
+                None => (
+                    quickdraw::QuickDrawDataset::new(true, train_per_class),
+                    quickdraw::QuickDrawDataset::new(false, quickdraw::VAL_SAMPLES_PER_CLASS),
+                ),
+            };
 
             if run_gpu {
                 println!("Starting Quick, Draw! training on GPU (WGPU backend)...");
-                train::<Autodiff<burn::backend::Wgpu>, _, _>(
+                train_with_options::<Autodiff<burn::backend::Wgpu>, _, _>(
                     artifact_dir,
                     config,
                     burn::backend::wgpu::WgpuDevice::default(),
@@ -308,10 +378,11 @@ async fn main() {
                     valid_dataset,
                     num_classes,
                     true, // allow_horizontal_flip
+                    run_options,
                 );
             } else {
                 println!("Starting Quick, Draw! training on CPU (Flex backend)...");
-                train::<Autodiff<Flex>, _, _>(
+                train_with_options::<Autodiff<Flex>, _, _>(
                     artifact_dir,
                     config,
                     Default::default(),
@@ -319,6 +390,7 @@ async fn main() {
                     valid_dataset,
                     num_classes,
                     true, // allow_horizontal_flip
+                    run_options,
                 );
             }
         } else if dataset_arg == "emnist" {
@@ -355,7 +427,7 @@ async fn main() {
 
             if run_gpu {
                 println!("Starting EMNIST Letters training on GPU (WGPU backend)...");
-                train::<Autodiff<burn::backend::Wgpu>, _, _>(
+                train_with_options::<Autodiff<burn::backend::Wgpu>, _, _>(
                     artifact_dir,
                     config,
                     burn::backend::wgpu::WgpuDevice::default(),
@@ -363,10 +435,11 @@ async fn main() {
                     valid_dataset,
                     num_classes,
                     false, // allow_horizontal_flip
+                    run_options,
                 );
             } else {
                 println!("Starting EMNIST Letters training on CPU (Flex backend)...");
-                train::<Autodiff<Flex>, _, _>(
+                train_with_options::<Autodiff<Flex>, _, _>(
                     artifact_dir,
                     config,
                     Default::default(),
@@ -374,6 +447,7 @@ async fn main() {
                     valid_dataset,
                     num_classes,
                     false, // allow_horizontal_flip
+                    run_options,
                 );
             }
         } else {
@@ -411,7 +485,7 @@ async fn main() {
 
             if run_gpu {
                 println!("Starting MNIST training on GPU (WGPU backend)...");
-                train::<Autodiff<burn::backend::Wgpu>, _, _>(
+                train_with_options::<Autodiff<burn::backend::Wgpu>, _, _>(
                     artifact_dir,
                     config,
                     burn::backend::wgpu::WgpuDevice::default(),
@@ -419,10 +493,11 @@ async fn main() {
                     valid_dataset,
                     num_classes,
                     false, // allow_horizontal_flip
+                    run_options,
                 );
             } else {
                 println!("Starting MNIST training on CPU (Flex backend)...");
-                train::<Autodiff<Flex>, _, _>(
+                train_with_options::<Autodiff<Flex>, _, _>(
                     artifact_dir,
                     config,
                     Default::default(),
@@ -430,9 +505,10 @@ async fn main() {
                     valid_dataset,
                     num_classes,
                     false, // allow_horizontal_flip
+                    run_options,
                 );
             }
         }
-        println!("Training finished! Model saved successfully to {}", artifact_dir);
+        println!("Training run finished ({})", artifact_dir);
     }
 }
