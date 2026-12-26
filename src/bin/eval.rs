@@ -642,13 +642,15 @@ fn classify_batch_with_features(
     (probs, feats)
 }
 
-/// Loads up to `max_total` balanced validation items normalized into `[0.0..255.0]` pixels.
+/// Loads up to `max_total` balanced validation items for `eval_class_ids`, normalized into `[0.0..255.0]` pixels.
 fn load_real_validation_samples(
     dataset: &str,
     num_classes: usize,
+    eval_class_ids: &[usize],
     max_total: usize,
 ) -> Vec<(usize, Vec<f32>)> {
-    let per_class_cap = ((max_total + num_classes - 1) / num_classes).max(2);
+    let active_classes = eval_class_ids.len().max(1);
+    let per_class_cap = ((max_total + active_classes - 1) / active_classes).max(2);
     let mut per_class_counts = vec![0usize; num_classes];
     let mut out = Vec::new();
 
@@ -657,7 +659,7 @@ fn load_real_validation_samples(
                      acc: &mut Vec<(usize, Vec<f32>)>,
                      cap: usize| {
         let lbl = item.label as usize;
-        if lbl >= num_classes || counts[lbl] >= cap {
+        if lbl >= num_classes || !eval_class_ids.contains(&lbl) || counts[lbl] >= cap {
             return;
         }
         let max_px = item
@@ -682,7 +684,9 @@ fn load_real_validation_samples(
             for i in 0..ds.len() {
                 if let Some(item) = ds.get(i) {
                     push_item(item, &mut per_class_counts, &mut out, per_class_cap);
-                    if out.len() >= max_total && per_class_counts.iter().all(|&c| c >= per_class_cap) {
+                    if out.len() >= max_total
+                        && eval_class_ids.iter().all(|&c| per_class_counts[c] >= per_class_cap)
+                    {
                         break;
                     }
                 }
@@ -693,7 +697,9 @@ fn load_real_validation_samples(
             for i in 0..ds.len() {
                 if let Some(item) = ds.get(i) {
                     push_item(item, &mut per_class_counts, &mut out, per_class_cap);
-                    if out.len() >= max_total && per_class_counts.iter().all(|&c| c >= per_class_cap) {
+                    if out.len() >= max_total
+                        && eval_class_ids.iter().all(|&c| per_class_counts[c] >= per_class_cap)
+                    {
                         break;
                     }
                 }
@@ -701,7 +707,12 @@ fn load_real_validation_samples(
         }
         "quickdraw" => {
             let qd_per_class = per_class_cap.min(VAL_SAMPLES_PER_CLASS);
-            let ds = QuickDrawDataset::new(false, qd_per_class);
+            let subset = if eval_class_ids.len() < num_classes {
+                Some(eval_class_ids)
+            } else {
+                None
+            };
+            let ds = QuickDrawDataset::new_for_classes(false, qd_per_class, subset);
             for i in 0..ds.len() {
                 if let Some(item) = ds.get(i) {
                     push_item(item, &mut per_class_counts, &mut out, qd_per_class);
@@ -904,7 +915,8 @@ fn evaluate_dataset(
     let mut feature_fid = None;
     let mut diversity_ratio = None;
     if enable_fid {
-        let real_items = load_real_validation_samples(dataset, num_classes, real_samples);
+        let real_items =
+            load_real_validation_samples(dataset, num_classes, &eval_class_ids, real_samples);
         let mut real_feats_all: Vec<[f32; FEAT_DIM]> = Vec::with_capacity(real_items.len());
         let mut real_feats_by_class: Vec<Vec<[f32; FEAT_DIM]>> = vec![Vec::new(); num_classes];
         let mut real_correct = 0usize;
