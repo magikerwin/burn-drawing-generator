@@ -47,11 +47,11 @@ impl<B: Backend> Batcher<B, MnistItem, MnistBatch<B>> for MnistBatcher {
             .iter()
             .map(|item| {
                 let img = if self.is_training {
-                    // Random shift between -2 and +2 pixels
-                    let dx = rng.gen_range(-2..=2);
-                    let dy = rng.gen_range(-2..=2);
-                    // Random scale between 0.9 and 1.1
-                    let scale = rng.gen_range(0.9..=1.1);
+                    // Continuous sub-pixel shift between -2.0 and +2.0 pixels
+                    let dx: f32 = rng.gen_range(-2.0..=2.0);
+                    let dy: f32 = rng.gen_range(-2.0..=2.0);
+                    // Continuous scale between 0.9 and 1.1
+                    let scale: f32 = rng.gen_range(0.9..=1.1);
                     // 50% probability of horizontal flip (if allowed)
                     let flip_h = self.allow_flip && rng.gen_bool(0.5);
 
@@ -142,33 +142,52 @@ impl<B: Backend> Batcher<B, MnistItem, MnistBatch<B>> for MnistBatcher {
     }
 }
 
-/// Nearest-neighbor image coordinate transformation for 2d scaling, translation, and flipping.
+/// Smooth bilinear image coordinate transformation for 2D scaling, sub-pixel translation,
+/// and horizontal flipping around the `(13.5, 13.5)` canvas center with zero-padded borders.
+/// Preserves thin 1-2px strokes without pixel snapping or dropout.
 fn augment_image(
     image: &[[f32; 28]; 28],
-    dx: i32,
-    dy: i32,
+    dx: f32,
+    dy: f32,
     scale: f32,
     flip_h: bool,
 ) -> [[f32; 28]; 28] {
-    let mut augmented = [[0.0; 28]; 28];
+    let mut augmented = [[0.0f32; 28]; 28];
+    let sample = |ix: i32, iy: i32| -> f32 {
+        if (0..28).contains(&ix) && (0..28).contains(&iy) {
+            image[iy as usize][ix as usize]
+        } else {
+            0.0
+        }
+    };
+
     for y in 0..28 {
-        let src_y = ((y as f32 - 13.5) / scale + 13.5) - dy as f32;
-        let src_y_i = src_y.round() as i32;
+        let src_y = ((y as f32 - 13.5) / scale + 13.5) - dy;
+        let y0 = src_y.floor() as i32;
+        if y0 < -1 || y0 >= 28 {
+            continue;
+        }
+        let fy = src_y - y0 as f32;
 
-        if src_y_i >= 0 && src_y_i < 28 {
-            let sy_idx = src_y_i as usize;
-            for x in 0..28 {
-                let src_x = ((x as f32 - 13.5) / scale + 13.5) - dx as f32;
-                let src_x_i = src_x.round() as i32;
-
-                if src_x_i >= 0 && src_x_i < 28 {
-                    let mut sx = src_x_i as usize;
-                    if flip_h {
-                        sx = 27 - sx;
-                    }
-                    augmented[y][x] = image[sy_idx][sx];
-                }
+        for x in 0..28 {
+            let mut src_x = ((x as f32 - 13.5) / scale + 13.5) - dx;
+            if flip_h {
+                src_x = 27.0 - src_x;
             }
+            let x0 = src_x.floor() as i32;
+            if x0 < -1 || x0 >= 28 {
+                continue;
+            }
+            let fx = src_x - x0 as f32;
+
+            let v00 = sample(x0, y0);
+            let v10 = sample(x0 + 1, y0);
+            let v01 = sample(x0, y0 + 1);
+            let v11 = sample(x0 + 1, y0 + 1);
+
+            let top = v00 + fx * (v10 - v00);
+            let bot = v01 + fx * (v11 - v01);
+            augmented[y][x] = top + fy * (bot - top);
         }
     }
     augmented
@@ -200,5 +219,37 @@ mod tests {
         assert_eq!(batch.targets.dims(), [2]);
         assert_eq!(batch.target.dims(), [2, 1, 28, 28]);
         assert_eq!(batch.timesteps.dims(), [2]);
+    }
+
+    #[test]
+    fn test_bilinear_augment_preserves_thin_stroke_ink() {
+        let mut line_img = [[0.0f32; 28]; 28];
+        for y in 6..22 {
+            line_img[y][10] = 1.0;
+        }
+        let orig_ink: f32 = line_img.iter().flat_map(|r| r.iter()).sum();
+
+        // 1. Identity transform is exact
+        let ident = augment_image(&line_img, 0.0, 0.0, 1.0, false);
+        assert_eq!(ident, line_img);
+
+        // 2. Half-pixel horizontal shift splits stroke smoothly across x=10 and x=11 and conserves ink
+        let half_shift = augment_image(&line_img, 0.5, 0.0, 1.0, false);
+        assert!((half_shift[12][10] - 0.5).abs() < 1e-5);
+        assert!((half_shift[12][11] - 0.5).abs() < 1e-5);
+        let shifted_ink: f32 = half_shift.iter().flat_map(|r| r.iter()).sum();
+        assert!((shifted_ink - orig_ink).abs() < 1e-4);
+
+        // 3. Downscaling a 1px stroke does not drop rows or break continuity
+        let scaled = augment_image(&line_img, 0.25, -0.35, 0.92, false);
+        for y in 8..20 {
+            let row_max = scaled[y].iter().cloned().fold(0.0f32, f32::max);
+            assert!(row_max > 0.45, "Row {y} lost thin stroke continuity: max={row_max}");
+        }
+
+        // 4. Horizontal flip mirrors x=10 to x=17
+        let flipped = augment_image(&line_img, 0.0, 0.0, 1.0, true);
+        assert!((flipped[12][17] - 1.0).abs() < 1e-5);
+        assert!((flipped[12][10]).abs() < 1e-5);
     }
 }
