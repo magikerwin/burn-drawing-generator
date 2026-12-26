@@ -253,6 +253,7 @@ where
 }
 
 /// Orchestrates the training pipeline with default options (fresh run, no time limit).
+#[allow(dead_code)]
 pub fn train<B: AutodiffBackend, D1, D2>(
     artifact_dir: &str,
     config: TrainingConfig,

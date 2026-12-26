@@ -146,6 +146,78 @@ async fn config_handler(
     Json(state.config.clone())
 }
 
+#[allow(clippy::too_many_arguments)]
+fn dispatch_training<D1, D2>(
+    dataset_label: &str,
+    artifact_dir: &str,
+    config: TrainingConfig,
+    train_dataset: D1,
+    valid_dataset: D2,
+    num_classes: usize,
+    allow_horizontal_flip: bool,
+    run_options: TrainRunOptions,
+    run_gpu: bool,
+    run_tch: bool,
+) where
+    D1: Dataset<burn::data::dataset::vision::MnistItem> + 'static,
+    D2: Dataset<burn::data::dataset::vision::MnistItem> + 'static,
+{
+    if run_tch {
+        #[cfg(feature = "tch")]
+        {
+            let device = if run_gpu {
+                println!("Starting {} training on GPU (LibTorch CUDA backend)...", dataset_label);
+                burn::backend::libtorch::LibTorchDevice::Cuda(0)
+            } else {
+                println!("Starting {} training on CPU (LibTorch OneDNN backend)...", dataset_label);
+                burn::backend::libtorch::LibTorchDevice::Cpu
+            };
+            train_with_options::<Autodiff<burn::backend::LibTorch<f32>>, _, _>(
+                artifact_dir,
+                config,
+                device,
+                train_dataset,
+                valid_dataset,
+                num_classes,
+                allow_horizontal_flip,
+                run_options,
+            );
+            return;
+        }
+        #[cfg(not(feature = "tch"))]
+        {
+            eprintln!("Error: --tch requires building with `--features tch` and LIBTORCH set.");
+            std::process::exit(1);
+        }
+    }
+
+    if run_gpu {
+        println!("Starting {} training on GPU (WGPU backend)...", dataset_label);
+        train_with_options::<Autodiff<burn::backend::Wgpu>, _, _>(
+            artifact_dir,
+            config,
+            burn::backend::wgpu::WgpuDevice::default(),
+            train_dataset,
+            valid_dataset,
+            num_classes,
+            allow_horizontal_flip,
+            run_options,
+        );
+    } else {
+        println!("Starting {} training on CPU (Flex backend)...", dataset_label);
+        train_with_options::<Autodiff<Flex>, _, _>(
+            artifact_dir,
+            config,
+            Default::default(),
+            train_dataset,
+            valid_dataset,
+            num_classes,
+            allow_horizontal_flip,
+            run_options,
+        );
+    }
+}
+
 #[tokio::main]
 async fn main() {
     // CLI argument parsing
@@ -153,6 +225,7 @@ async fn main() {
     let run_inference = args.contains(&"--predict".to_string());
     let run_server = args.contains(&"--serve".to_string());
     let run_gpu = args.contains(&"--gpu".to_string());
+    let run_tch = args.contains(&"--tch".to_string());
     let resume_arg = args.contains(&"--resume".to_string());
 
     let dataset_arg = args.iter()
@@ -368,31 +441,18 @@ async fn main() {
                 ),
             };
 
-            if run_gpu {
-                println!("Starting Quick, Draw! training on GPU (WGPU backend)...");
-                train_with_options::<Autodiff<burn::backend::Wgpu>, _, _>(
-                    artifact_dir,
-                    config,
-                    burn::backend::wgpu::WgpuDevice::default(),
-                    train_dataset,
-                    valid_dataset,
-                    num_classes,
-                    true, // allow_horizontal_flip
-                    run_options,
-                );
-            } else {
-                println!("Starting Quick, Draw! training on CPU (Flex backend)...");
-                train_with_options::<Autodiff<Flex>, _, _>(
-                    artifact_dir,
-                    config,
-                    Default::default(),
-                    train_dataset,
-                    valid_dataset,
-                    num_classes,
-                    true, // allow_horizontal_flip
-                    run_options,
-                );
-            }
+            dispatch_training(
+                "Quick, Draw!",
+                artifact_dir,
+                config,
+                train_dataset,
+                valid_dataset,
+                num_classes,
+                true,
+                run_options,
+                run_gpu,
+                run_tch,
+            );
         } else if dataset_arg == "emnist" {
             use burn::data::dataset::InMemDataset;
 
@@ -425,31 +485,18 @@ async fn main() {
             }
             let valid_dataset = InMemDataset::new(valid_items);
 
-            if run_gpu {
-                println!("Starting EMNIST Letters training on GPU (WGPU backend)...");
-                train_with_options::<Autodiff<burn::backend::Wgpu>, _, _>(
-                    artifact_dir,
-                    config,
-                    burn::backend::wgpu::WgpuDevice::default(),
-                    train_dataset,
-                    valid_dataset,
-                    num_classes,
-                    false, // allow_horizontal_flip
-                    run_options,
-                );
-            } else {
-                println!("Starting EMNIST Letters training on CPU (Flex backend)...");
-                train_with_options::<Autodiff<Flex>, _, _>(
-                    artifact_dir,
-                    config,
-                    Default::default(),
-                    train_dataset,
-                    valid_dataset,
-                    num_classes,
-                    false, // allow_horizontal_flip
-                    run_options,
-                );
-            }
+            dispatch_training(
+                "EMNIST Letters",
+                artifact_dir,
+                config,
+                train_dataset,
+                valid_dataset,
+                num_classes,
+                false,
+                run_options,
+                run_gpu,
+                run_tch,
+            );
         } else {
             use burn::data::dataset::InMemDataset;
             
@@ -483,31 +530,18 @@ async fn main() {
             }
             let valid_dataset = InMemDataset::new(valid_items);
 
-            if run_gpu {
-                println!("Starting MNIST training on GPU (WGPU backend)...");
-                train_with_options::<Autodiff<burn::backend::Wgpu>, _, _>(
-                    artifact_dir,
-                    config,
-                    burn::backend::wgpu::WgpuDevice::default(),
-                    train_dataset,
-                    valid_dataset,
-                    num_classes,
-                    false, // allow_horizontal_flip
-                    run_options,
-                );
-            } else {
-                println!("Starting MNIST training on CPU (Flex backend)...");
-                train_with_options::<Autodiff<Flex>, _, _>(
-                    artifact_dir,
-                    config,
-                    Default::default(),
-                    train_dataset,
-                    valid_dataset,
-                    num_classes,
-                    false, // allow_horizontal_flip
-                    run_options,
-                );
-            }
+            dispatch_training(
+                "MNIST",
+                artifact_dir,
+                config,
+                train_dataset,
+                valid_dataset,
+                num_classes,
+                false,
+                run_options,
+                run_gpu,
+                run_tch,
+            );
         }
         println!("Training run finished ({})", artifact_dir);
     }
