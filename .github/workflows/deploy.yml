@@ -4,10 +4,15 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - "assets/**"
   workflow_dispatch: # Allows manual trigger from the GitHub Actions tab (e.g., after uploading new model weights)
 
 permissions:
   contents: read    # Only need to read the source — no longer pushing to gh-pages
+  actions: read     # Required by Pages deployment artifact lookup
   pages: write      # Required to deploy to GitHub Pages via the API
   id-token: write   # Required for OIDC authentication with the Pages API
 
@@ -16,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           lfs: true
 
@@ -30,6 +35,8 @@ jobs:
           curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
       - name: Build WebAssembly Module
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS: "-C target-feature=+simd128"
         run: |
           wasm-pack build web --target web --out-dir ../docs/pkg
 
@@ -63,13 +70,13 @@ jobs:
           echo "All required files present. Proceeding with deployment."
 
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       # upload-pages-artifact zips docs/ as-is, ignoring .gitignore entirely.
       # This means docs/pkg/ (including the WASM binary) is always included,
       # with no workarounds needed for gitignore filtering.
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: ./docs
 
@@ -82,7 +89,7 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
       - name: Verify live deployment
         run: |

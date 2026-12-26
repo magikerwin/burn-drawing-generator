@@ -15,6 +15,10 @@ fn main() {
 
     // Run wasm-pack build targeting web and outputting to docs/pkg using absolute paths
     let mut cmd = Command::new("wasm-pack");
+    cmd.env(
+        "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS",
+        "-C target-feature=+simd128",
+    );
     cmd.args([
         "build",
         &web_path.to_string_lossy(),
