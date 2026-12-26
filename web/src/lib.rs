@@ -21,6 +21,7 @@ pub struct GeneratorWasm {
     scheduler: DDIMScheduler,
     x_t: Tensor<Flex, 4>,
     class_ids: Tensor<Flex, 1, Int>,
+    class_ids_both: Tensor<Flex, 1, Int>,
     fenceposts: Vec<f32>,
     current_step_idx: usize,
     sampler: String,
@@ -75,6 +76,8 @@ impl GeneratorWasm {
             &device,
         );
         let class_ids = Tensor::<Flex, 1, Int>::from_ints([class_id as i32], &device);
+        let class_ids_both =
+            Tensor::<Flex, 1, Int>::from_ints([class_id as i32, model.unet.num_classes as i32], &device);
         let fenceposts = DDIMScheduler::build_schedule_fenceposts(num_steps, &schedule);
         
         let prediction_type_str = prediction_type.unwrap_or_else(|| "noise".to_string());
@@ -92,6 +95,7 @@ impl GeneratorWasm {
             scheduler,
             x_t,
             class_ids,
+            class_ids_both,
             fenceposts,
             current_step_idx: 0,
             sampler,
@@ -145,14 +149,17 @@ impl GeneratorWasm {
         let step_cfg = cfg_at_step(i);
         let next_step_cfg = cfg_at_step((i + 1).min(n_steps - 1));
         
-        // Define guided forward pass closure
-        let unet_forward = |x: Tensor<Flex, 4>, t_tensor: Tensor<Flex, 1>, current_cfg: f32| -> Tensor<Flex, 4> {
-            if current_cfg == 1.0 {
+        // Define batched guided forward pass closure (B=2 when CFG != 1.0)
+        let unet_forward = |x: Tensor<Flex, 4>, t_val: f32, current_cfg: f32| -> Tensor<Flex, 4> {
+            if (current_cfg - 1.0).abs() < 1e-6 {
+                let t_tensor = Tensor::<Flex, 1>::from_floats([t_val], &self.device);
                 self.model.unet.forward(x, t_tensor, self.class_ids.clone())
             } else {
-                let class_ids_uncond = Tensor::<Flex, 1, Int>::from_ints([self.model.unet.num_classes as i32], &self.device);
-                let out_cond = self.model.unet.forward(x.clone(), t_tensor.clone(), self.class_ids.clone());
-                let out_uncond = self.model.unet.forward(x, t_tensor, class_ids_uncond);
+                let x_both = Tensor::cat(vec![x.clone(), x], 0);
+                let t_both = Tensor::<Flex, 1>::from_floats([t_val, t_val], &self.device);
+                let out_both = self.model.unet.forward(x_both, t_both, self.class_ids_both.clone());
+                let out_cond = out_both.clone().slice([0..1, 0..1, 0..28, 0..28]);
+                let out_uncond = out_both.slice([1..2, 0..1, 0..28, 0..28]);
                 out_uncond.clone() + (out_cond - out_uncond).mul_scalar(current_cfg)
             }
         };
@@ -160,14 +167,12 @@ impl GeneratorWasm {
         if self.prediction_type == "velocity" {
             let dt = s_curr - s_next;
             let t_unet = (s_curr * 1000.0).min(999.0);
-            let timesteps = Tensor::<Flex, 1>::from_floats([t_unet], &self.device);
-            let out_1 = unet_forward(self.x_t.clone(), timesteps, step_cfg);
+            let out_1 = unet_forward(self.x_t.clone(), t_unet, step_cfg);
             
             if self.sampler == "heun" && i + 1 < n_steps {
                 let x_prev_pred = self.x_t.clone() - out_1.clone().mul_scalar(dt);
                 let prev_t_unet = (s_next * 1000.0).min(999.0);
-                let prev_timesteps = Tensor::<Flex, 1>::from_floats([prev_t_unet], &self.device);
-                let out_2 = unet_forward(x_prev_pred, prev_timesteps, next_step_cfg);
+                let out_2 = unet_forward(x_prev_pred, prev_t_unet, next_step_cfg);
                 let v_avg = (out_1 + out_2).mul_scalar(0.5);
                 self.x_t = self.x_t.clone() - v_avg.mul_scalar(dt);
             } else {
@@ -180,8 +185,7 @@ impl GeneratorWasm {
             } else {
                 None
             };
-            let timesteps = Tensor::<Flex, 1>::from_floats([t as f32], &self.device);
-            let epsilon_1 = unet_forward(self.x_t.clone(), timesteps, step_cfg);
+            let epsilon_1 = unet_forward(self.x_t.clone(), t as f32, step_cfg);
             
             if self.sampler == "heun" && prev_t.is_some() {
                 let prev_t_val = prev_t.unwrap();
@@ -194,8 +198,7 @@ impl GeneratorWasm {
                     .div_scalar(alpha_t.sqrt());
                 let x_prev_pred = x0_1.clone().mul_scalar(alpha_prev.sqrt())
                     + epsilon_1.clone().mul_scalar(beta_prev.sqrt());
-                let prev_timesteps = Tensor::<Flex, 1>::from_floats([prev_t_val as f32], &self.device);
-                let epsilon_2 = unet_forward(x_prev_pred.clone(), prev_timesteps, next_step_cfg);
+                let epsilon_2 = unet_forward(x_prev_pred.clone(), prev_t_val as f32, next_step_cfg);
                 let x0_2 = (x_prev_pred - epsilon_2.clone().mul_scalar(beta_prev.sqrt()))
                     .div_scalar(alpha_prev.sqrt());
                 let x0_avg = (x0_1 + x0_2).mul_scalar(0.5);
@@ -218,6 +221,36 @@ mod tests {
     use super::*;
     use wasm_bindgen_test::*;
     use burn::record::Recorder;
+
+    #[test]
+    fn test_generator_wasm_host_cfg_modes() {
+        let device = Default::default();
+        let model = Model::<Flex>::new(&device, 10);
+        let recorder = BinBytesRecorder::<FullPrecisionSettings>::default();
+        let bytes = recorder.record(model.into_record(), ()).unwrap();
+
+        for (sampler, pred_type) in [("ddim", "noise"), ("heun", "velocity")] {
+            let mut gen = GeneratorWasm::new(
+                &bytes,
+                10,
+                3,
+                3,
+                "quadratic".to_string(),
+                sampler.to_string(),
+                Some(pred_type.to_string()),
+                Some(4.0),
+            )
+            .unwrap();
+            let mut count = 0;
+            while let Some(pixels) = gen.step().unwrap() {
+                assert_eq!(pixels.len(), 784);
+                assert!(pixels.iter().all(|p| p.is_finite()));
+                count += 1;
+            }
+            assert_eq!(count, 3);
+            assert!(gen.is_complete());
+        }
+    }
 
     #[wasm_bindgen_test]
     fn test_generator_wasm_creation() {

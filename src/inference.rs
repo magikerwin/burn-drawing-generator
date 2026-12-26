@@ -41,32 +41,60 @@ pub fn generate_image_steps(
     prediction_type: &str,
     cfg_scale: f32,
 ) -> Vec<Vec<f32>> {
-    let scheduler = model_shared::DDIMScheduler::new(1000, 1e-4, 0.02);
-    
     // Start with random Gaussian noise x_T ~ N(0, I)
-    let mut x_t = Tensor::<Flex, 4>::random(
+    let x_t = Tensor::<Flex, 4>::random(
         [1, 1, 28, 28],
         burn::tensor::Distribution::Normal(0.0, 1.0),
         device,
     );
-    
+    generate_image_steps_from_noise(
+        model,
+        device,
+        x_t,
+        class_id,
+        num_steps,
+        schedule,
+        sampler,
+        prediction_type,
+        cfg_scale,
+    )
+}
+
+/// Generates a drawing step-by-step from pre-sampled initial noise `x_t` ([1, 1, 28, 28]),
+/// batching conditional and unconditional CFG passes together (`B=2`).
+pub fn generate_image_steps_from_noise(
+    model: &Model<Flex>,
+    device: &burn::tensor::Device<Flex>,
+    mut x_t: Tensor<Flex, 4>,
+    class_id: usize,
+    num_steps: usize,
+    schedule: &str,
+    sampler: &str,
+    prediction_type: &str,
+    cfg_scale: f32,
+) -> Vec<Vec<f32>> {
+    let scheduler = model_shared::DDIMScheduler::new(1000, 1e-4, 0.02);
     let class_ids = Tensor::<Flex, 1, Int>::from_ints([class_id as i32], device);
-    
+    let class_ids_both =
+        Tensor::<Flex, 1, Int>::from_ints([class_id as i32, model.unet.num_classes as i32], device);
+
     // --- EDUCATIONAL: CLASSIFIER-FREE GUIDANCE (CFG) FORWARD PASS ---
     // Classifier-Free Guidance (CFG) shifts the model's prediction away from an unconditional baseline.
-    // We define a helper closure that evaluates the network twice (if cfg_scale != 1.0):
-    //   - Once conditionally: model.unet.forward(x, t, class_id)
-    //   - Once unconditionally: model.unet.forward(x, t, num_classes) where num_classes is the reserved "null" class
+    // When cfg_scale != 1.0, we concatenate [x, x] into a single B=2 batch containing:
+    //   - index 0: conditional class_id
+    //   - index 1: reserved unconditional "null" class (num_classes)
     // We then extrapolate:
     //   guided_out = uncond_out + cfg_scale * (cond_out - uncond_out)
-    // When cfg_scale is 1.0, we bypass this and run standard conditional inference.
-    let unet_forward = |x: Tensor<Flex, 4>, t_tensor: Tensor<Flex, 1>, current_cfg: f32| -> Tensor<Flex, 4> {
-        if current_cfg == 1.0 {
+    let unet_forward = |x: Tensor<Flex, 4>, t_val: f32, current_cfg: f32| -> Tensor<Flex, 4> {
+        if (current_cfg - 1.0).abs() < 1e-6 {
+            let t_tensor = Tensor::<Flex, 1>::from_floats([t_val], device);
             model.unet.forward(x, t_tensor, class_ids.clone())
         } else {
-            let class_ids_uncond = Tensor::<Flex, 1, Int>::from_ints([model.unet.num_classes as i32], device);
-            let out_cond = model.unet.forward(x.clone(), t_tensor.clone(), class_ids.clone());
-            let out_uncond = model.unet.forward(x, t_tensor, class_ids_uncond);
+            let x_both = Tensor::cat(vec![x.clone(), x], 0);
+            let t_both = Tensor::<Flex, 1>::from_floats([t_val, t_val], device);
+            let out_both = model.unet.forward(x_both, t_both, class_ids_both.clone());
+            let out_cond = out_both.clone().slice([0..1, 0..1, 0..28, 0..28]);
+            let out_uncond = out_both.slice([1..2, 0..1, 0..28, 0..28]);
             out_uncond.clone() + (out_cond - out_uncond).mul_scalar(current_cfg)
         }
     };
@@ -100,14 +128,12 @@ pub fn generate_image_steps(
             // Flow Matching integrates exact continuous intervals from t=1.0 to t=0.0
             let dt = s_curr - s_next;
             let t_unet = (s_curr * 1000.0).min(999.0);
-            let timesteps = Tensor::<Flex, 1>::from_floats([t_unet], device);
-            let out_1 = unet_forward(x_t.clone(), timesteps, step_cfg);
+            let out_1 = unet_forward(x_t.clone(), t_unet, step_cfg);
             
             if sampler == "heun" && i + 1 < n_steps {
                 let x_prev_pred = x_t.clone() - out_1.clone().mul_scalar(dt);
                 let prev_t_unet = (s_next * 1000.0).min(999.0);
-                let prev_timesteps = Tensor::<Flex, 1>::from_floats([prev_t_unet], device);
-                let out_2 = unet_forward(x_prev_pred, prev_timesteps, next_step_cfg);
+                let out_2 = unet_forward(x_prev_pred, prev_t_unet, next_step_cfg);
                 let v_avg = (out_1 + out_2).mul_scalar(0.5);
                 x_t = x_t.clone() - v_avg.mul_scalar(dt);
             } else {
@@ -121,8 +147,7 @@ pub fn generate_image_steps(
             } else {
                 None
             };
-            let timesteps = Tensor::<Flex, 1>::from_floats([t as f32], device);
-            let epsilon_1 = unet_forward(x_t.clone(), timesteps, step_cfg);
+            let epsilon_1 = unet_forward(x_t.clone(), t as f32, step_cfg);
             
             if sampler == "heun" && prev_t.is_some() {
                 let prev_t_val = prev_t.unwrap();
@@ -135,8 +160,7 @@ pub fn generate_image_steps(
                     .div_scalar(alpha_t.sqrt());
                 let x_prev_pred = x0_1.clone().mul_scalar(alpha_prev.sqrt())
                     + epsilon_1.clone().mul_scalar(beta_prev.sqrt());
-                let prev_timesteps = Tensor::<Flex, 1>::from_floats([prev_t_val as f32], device);
-                let epsilon_2 = unet_forward(x_prev_pred.clone(), prev_timesteps, next_step_cfg);
+                let epsilon_2 = unet_forward(x_prev_pred.clone(), prev_t_val as f32, next_step_cfg);
                 let x0_2 = (x_prev_pred - epsilon_2.clone().mul_scalar(beta_prev.sqrt()))
                     .div_scalar(alpha_prev.sqrt());
                 let x0_avg = (x0_1 + x0_2).mul_scalar(0.5);
@@ -303,5 +327,52 @@ mod tests {
         let history_fm = generate_image_steps(&model, &device, 3, 5, "linear", "ddim", "velocity", 1.0);
         assert_eq!(history_fm.len(), 6);
         assert_eq!(history_fm[0].len(), 784);
+    }
+
+    #[test]
+    fn test_batched_cfg_matches_batch_generator() {
+        let device = Default::default();
+        let model = Model::<Flex>::new(&device, 10);
+        Flex::seed(&device, 123);
+        let x_init = Tensor::<Flex, 4>::random(
+            [1, 1, 28, 28],
+            burn::tensor::Distribution::Normal(0.0, 1.0),
+            &device,
+        );
+
+        for (pred_type, sampler) in [("noise", "ddim"), ("velocity", "heun")] {
+            let steps = generate_image_steps_from_noise(
+                &model,
+                &device,
+                x_init.clone(),
+                3,
+                4,
+                "quadratic",
+                sampler,
+                pred_type,
+                4.0,
+            );
+            let single_final = steps.last().unwrap();
+            let batch_final = generate_batch_from_noise(
+                &model,
+                &device,
+                x_init.clone(),
+                &[3],
+                4,
+                "quadratic",
+                sampler,
+                pred_type,
+                4.0,
+            );
+            let max_abs_diff = single_final
+                .iter()
+                .zip(batch_final[0].iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_abs_diff < 1e-3,
+                "CFG B=2 mismatch for ({pred_type}, {sampler}): max_abs_diff={max_abs_diff}"
+            );
+        }
     }
 }
