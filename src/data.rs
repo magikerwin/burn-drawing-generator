@@ -99,38 +99,49 @@ impl<B: Backend> Batcher<B, MnistItem, MnistBatch<B>> for MnistBatcher {
             .collect::<Vec<_>>();
         let targets = Tensor::cat(targets, 0); // [B]
 
-        // 3. Generate random timesteps t ~ U(0, 1000)
-        let mut t_vec = Vec::with_capacity(batch_size);
-        for _ in 0..batch_size {
-            t_vec.push(rng.gen_range(0..1000) as i64);
-        }
-        let timesteps_int = Tensor::<B, 1, Int>::from_ints(t_vec.as_slice(), device);
-        let timesteps = timesteps_int.clone().float(); // [B]
-
-        // 4. Generate random Gaussian noise epsilon ~ N(0, I)
+        // 3. Generate random Gaussian noise epsilon ~ N(0, I)
         let noise = Tensor::<B, 4>::random(
             [batch_size, 1, 28, 28],
             burn::tensor::Distribution::Normal(0.0, 1.0),
             device,
         );
 
-        // 5. Corrupt clean images and select the model's prediction target
-        let (corrupted_images, target) = if self.prediction_type == "velocity" {
-            // --- EDUCATIONAL: FLOW MATCHING TRAJECTORY ---
-            // In Flow Matching, the noisy image x_t is a direct linear interpolation
-            // between the clean image (x0) and the random noise (x1):
-            //     x_t = (1 - t) * x_0 + t * noise
-            // The model is trained to predict the straight line velocity field (v_t = noise - x0).
-            let corrupted = self.scheduler.add_noise_flow(clean_images.clone(), noise.clone(), timesteps.clone());
+        // 4. Sample timesteps and construct corrupted_images + target
+        let (timesteps, corrupted_images, target) = if self.prediction_type == "velocity" {
+            // --- EDUCATIONAL: FLOW MATCHING WITH LOGIT-NORMAL TIMESTEP SAMPLING ---
+            // Instead of wasting equal capacity near pure clean data (t -> 0) and pure noise (t -> 1)
+            // where the straight-line velocity v_t = noise - x_0 is trivial, we sample continuous
+            // Logit-Normal time t = sigmoid(z), z ~ N(0, 1) (Esser et al., 2024) during training,
+            // concentrating gradient updates on the mid-trajectory stroke-formation regime.
+            let mut t_floats = Vec::with_capacity(batch_size);
+            for i in 0..batch_size {
+                let t_1000 = if self.is_training {
+                    let u1: f32 = rng.gen_range(1e-6..1.0);
+                    let u2: f32 = rng.gen_range(0.0..std::f32::consts::TAU);
+                    let z = (-2.0 * u1.ln()).sqrt() * u2.cos();
+                    let t_01 = 1.0 / (1.0 + (-z).exp());
+                    (t_01 * 1000.0).clamp(0.1, 999.9)
+                } else {
+                    ((i as f32 + 0.5) / batch_size.max(1) as f32) * 1000.0
+                };
+                t_floats.push(t_1000);
+            }
+            let timesteps = Tensor::<B, 1>::from_floats(t_floats.as_slice(), device);
+            let corrupted =
+                self.scheduler
+                    .add_noise_flow(clean_images.clone(), noise.clone(), timesteps.clone());
             let target_velocity = noise - clean_images;
-            (corrupted, target_velocity)
+            (timesteps, corrupted, target_velocity)
         } else {
-            // --- EDUCATIONAL: DDPM TRAJECTORY ---
-            // In standard DDPM, the noisy image x_t is corrupted along a curved schedule:
-            //     x_t = sqrt(alpha_bar_t) * x_0 + sqrt(1 - alpha_bar_t) * noise
-            // The model is trained to predict the added noise directly.
+            // --- EDUCATIONAL: DDPM DISCRETE TRAJECTORY ---
+            let mut t_vec = Vec::with_capacity(batch_size);
+            for _ in 0..batch_size {
+                t_vec.push(rng.gen_range(0..1000) as i64);
+            }
+            let timesteps_int = Tensor::<B, 1, Int>::from_ints(t_vec.as_slice(), device);
+            let timesteps = timesteps_int.clone().float();
             let corrupted = self.scheduler.add_noise(clean_images, noise.clone(), timesteps_int);
-            (corrupted, noise)
+            (timesteps, corrupted, noise)
         };
 
         MnistBatch {
@@ -251,5 +262,31 @@ mod tests {
         let flipped = augment_image(&line_img, 0.0, 0.0, 1.0, true);
         assert!((flipped[12][17] - 1.0).abs() < 1e-5);
         assert!((flipped[12][10]).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_logit_normal_velocity_timesteps() {
+        let device = Default::default();
+        let batcher = MnistBatcher::new(true, false, "velocity".to_string(), 10);
+        let items: Vec<MnistItem> = (0..256)
+            .map(|i| MnistItem {
+                image: [[0.5; 28]; 28],
+                label: (i % 10) as u8,
+            })
+            .collect();
+
+        let batch: MnistBatch<Flex> = batcher.batch(items, &device);
+        let ts = batch.timesteps.into_data().into_vec::<f32>().unwrap();
+        assert_eq!(ts.len(), 256);
+        assert!(ts.iter().all(|&t| t > 0.0 && t < 1000.0));
+        // Continuous sampling produces fractional timesteps (unlike integer DDPM steps)
+        assert!(ts.iter().any(|&t| (t - t.round()).abs() > 1e-3));
+        // Logit-Normal(0, 1) puts ~68.3% of mass inside [sigmoid(-1), sigmoid(1)] = [268.9, 731.1]
+        // (vs only 46.2% for Uniform(0, 1000))
+        let mid_count = ts.iter().filter(|&&t| (250.0..=750.0).contains(&t)).count();
+        assert!(
+            mid_count >= 145,
+            "Expected Logit-Normal mid-trajectory concentration (>=145/256), got {mid_count}/256"
+        );
     }
 }
