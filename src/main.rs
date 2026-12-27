@@ -157,11 +157,35 @@ fn dispatch_training<D1, D2>(
     allow_horizontal_flip: bool,
     run_options: TrainRunOptions,
     run_gpu: bool,
+    run_cuda: bool,
     run_tch: bool,
 ) where
     D1: Dataset<burn::data::dataset::vision::MnistItem> + 'static,
     D2: Dataset<burn::data::dataset::vision::MnistItem> + 'static,
 {
+    if run_cuda {
+        #[cfg(feature = "cuda")]
+        {
+            println!("Starting {} training on GPU (Burn CubeCL CUDA backend)...", dataset_label);
+            train_with_options::<Autodiff<burn::backend::Cuda<f32>>, _, _>(
+                artifact_dir,
+                config,
+                burn::backend::cuda::CudaDevice::default(),
+                train_dataset,
+                valid_dataset,
+                num_classes,
+                allow_horizontal_flip,
+                run_options,
+            );
+            return;
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            eprintln!("Error: --cuda requires building with `--features cuda`.");
+            std::process::exit(1);
+        }
+    }
+
     if run_tch {
         #[cfg(feature = "tch")]
         {
@@ -225,6 +249,7 @@ async fn main() {
     let run_inference = args.contains(&"--predict".to_string());
     let run_server = args.contains(&"--serve".to_string());
     let run_gpu = args.contains(&"--gpu".to_string());
+    let run_cuda = args.contains(&"--cuda".to_string());
     let run_tch = args.contains(&"--tch".to_string());
     let resume_arg = args.contains(&"--resume".to_string());
 
@@ -466,6 +491,7 @@ async fn main() {
                 true,
                 run_options,
                 run_gpu,
+                run_cuda,
                 run_tch,
             );
         } else if dataset_arg == "emnist" {
@@ -510,6 +536,7 @@ async fn main() {
                 false,
                 run_options,
                 run_gpu,
+                run_cuda,
                 run_tch,
             );
         } else {
@@ -555,6 +582,7 @@ async fn main() {
                 false,
                 run_options,
                 run_gpu,
+                run_cuda,
                 run_tch,
             );
         }
