@@ -49,62 +49,58 @@ impl<B: Backend> Batcher<B, MnistItem, MnistBatch<B>> for MnistBatcher {
         let mut rng = rand::thread_rng();
         let batch_size = items.len();
 
-        // 1. Process clean images and normalize to [-1.0, 1.0]
-        let clean_images = items
-            .iter()
-            .map(|item| {
-                let img = if self.is_training {
-                    // Continuous sub-pixel shift between -2.0 and +2.0 pixels
-                    let dx: f32 = rng.gen_range(-2.0..=2.0);
-                    let dy: f32 = rng.gen_range(-2.0..=2.0);
-                    // Continuous scale between 0.9 and 1.1
-                    let scale: f32 = rng.gen_range(0.9..=1.1);
-                    // 50% probability of horizontal flip (if allowed)
-                    let flip_h = self.allow_flip && rng.gen_bool(0.5);
+        // 1. Process clean images and normalize to [-1.0, 1.0] in a single contiguous buffer
+        // so the entire batch uploads in ONE host->device transfer instead of B separate copies.
+        let mut flat_images = Vec::with_capacity(batch_size * 28 * 28);
+        let mut flat_labels = Vec::with_capacity(batch_size);
 
-                    augment_image(&item.image, dx, dy, scale, flip_h)
-                } else {
-                    item.image
-                };
+        for item in &items {
+            let img = if self.is_training {
+                // Continuous sub-pixel shift between -2.0 and +2.0 pixels
+                let dx: f32 = rng.gen_range(-2.0..=2.0);
+                let dy: f32 = rng.gen_range(-2.0..=2.0);
+                // Continuous scale between 0.9 and 1.1
+                let scale: f32 = rng.gen_range(0.9..=1.1);
+                // 50% probability of horizontal flip (if allowed)
+                let flip_h = self.allow_flip && rng.gen_bool(0.5);
 
-                // Determine max pixel to check range ([0..1] vs [0..255])
-                let max_pixel = img.iter().flat_map(|row| row.iter()).fold(0.0f32, |m, &x| m.max(x));
-                let mut img_normalized = [[0.0f32; 28]; 28];
-                for y in 0..28 {
-                    for x in 0..28 {
-                        let val = img[y][x];
-                        img_normalized[y][x] = if max_pixel > 1.0 {
-                            (val / 127.5) - 1.0
-                        } else {
-                            (val * 2.0) - 1.0
-                        };
-                    }
+                augment_image(&item.image, dx, dy, scale, flip_h)
+            } else {
+                item.image
+            };
+
+            // Determine max pixel to check range ([0..1] vs [0..255])
+            let max_pixel = img
+                .iter()
+                .flat_map(|row| row.iter())
+                .fold(0.0f32, |m, &x| m.max(x));
+            for row in &img {
+                for &val in row {
+                    let norm = if max_pixel > 1.0 {
+                        (val / 127.5) - 1.0
+                    } else {
+                        (val * 2.0) - 1.0
+                    };
+                    flat_images.push(norm);
                 }
-                img_normalized
-            })
-            .map(|img| TensorData::from(img))
-            .map(|data| Tensor::<B, 2>::from_data(data, device))
-            .map(|tensor| tensor.reshape([1, 1, 28, 28]))
-            .collect::<Vec<_>>();
+            }
 
-        let clean_images = Tensor::cat(clean_images, 0); // [B, 1, 28, 28]
+            // 2. Generate target class labels (15% CFG unconditional drop during training)
+            let mut label = item.label as usize;
+            if self.is_training && rng.gen_bool(0.15) {
+                label = self.num_classes;
+            }
+            flat_labels.push(label as i32);
+        }
 
-        // 2. Generate target class labels
-        let targets = items
-            .iter()
-            .map(|item| {
-                let mut label = item.label as usize;
-                // Classifier-free guidance training: randomly drop the class conditioning (15% drop rate)
-                if self.is_training && rng.gen_bool(0.15) {
-                    label = self.num_classes;
-                }
-                Tensor::<B, 1, Int>::from_data(
-                    TensorData::from([label as i32]),
-                    device,
-                )
-            })
-            .collect::<Vec<_>>();
-        let targets = Tensor::cat(targets, 0); // [B]
+        let clean_images = Tensor::<B, 4>::from_data(
+            TensorData::new(flat_images, [batch_size, 1, 28, 28]),
+            device,
+        );
+        let targets = Tensor::<B, 1, Int>::from_data(
+            TensorData::new(flat_labels, [batch_size]),
+            device,
+        );
 
         // 3. Generate random Gaussian noise epsilon ~ N(0, I)
         let noise = Tensor::<B, 4>::random(
