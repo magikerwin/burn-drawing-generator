@@ -92,6 +92,7 @@ impl<B: Backend> ClassEmbedding<B> {
 
 /// Pre-Norm depthwise-separable residual block with Adaptive Group Normalization (`(1 + gamma) * GN(h) + beta`)
 /// and zero-initialized residual exit (`pw2`) + modulation (`ada_proj`) for fast `28x28` and `14x14` stages.
+#[allow(dead_code)]
 #[derive(Module, Debug)]
 pub struct SepAdaResBlock<B: Backend> {
     norm1: GroupNorm<B>,
@@ -104,6 +105,7 @@ pub struct SepAdaResBlock<B: Backend> {
     shortcut: Option<Conv2d<B>>,
 }
 
+#[allow(dead_code)]
 impl<B: Backend> SepAdaResBlock<B> {
     pub fn new(
         device: &B::Device,
@@ -323,9 +325,8 @@ impl<B: Backend> MultiHeadSelfAttention<B> {
     }
 }
 
-/// Efficient U-Net v2 (`32 -> 64 -> 128`, `2-2-2` residual blocks, `213 MFLOPs`, `~1.13M` params):
-/// - Depthwise-separable AdaGN residual blocks at `28x28` and `14x14`
-/// - Dense `3x3` AdaGN residual blocks at the `7x7` global bottleneck
+/// Efficient U-Net v2 (`32 -> 64 -> 128`, `2-2-2` residual blocks, `~1.49M` params, `~5.98 MB` FP32):
+/// - Dense `3x3` AdaGN residual blocks (`AdaResBlock`) at `28x28`, `14x14`, and the `7x7` bottleneck
 /// - 4-head scaled self-attention at `14x14` encoder, `7x7` bottleneck, and `14x14` decoder
 /// - `2x` nearest-neighbor upsampling + `3x3` convolution replacing checkerboard `ConvTranspose2d`
 #[derive(Module, Debug)]
@@ -336,11 +337,11 @@ pub struct UNet<B: Backend> {
 
     // Encoder
     conv_in: Conv2d<B>,
-    down1_block1: SepAdaResBlock<B>,
-    down1_block2: SepAdaResBlock<B>,
+    down1_block1: AdaResBlock<B>,
+    down1_block2: AdaResBlock<B>,
     downsample1: Conv2d<B>,
-    down2_block1: SepAdaResBlock<B>,
-    down2_block2: SepAdaResBlock<B>,
+    down2_block1: AdaResBlock<B>,
+    down2_block2: AdaResBlock<B>,
     encoder_attn: MultiHeadSelfAttention<B>,
     downsample2: Conv2d<B>,
 
@@ -351,12 +352,12 @@ pub struct UNet<B: Backend> {
 
     // Decoder
     up1_conv: Conv2d<B>,
-    up1_block1: SepAdaResBlock<B>,
-    up1_block2: SepAdaResBlock<B>,
+    up1_block1: AdaResBlock<B>,
+    up1_block2: AdaResBlock<B>,
     decoder_attn: MultiHeadSelfAttention<B>,
     up2_conv: Conv2d<B>,
-    up2_block1: SepAdaResBlock<B>,
-    up2_block2: SepAdaResBlock<B>,
+    up2_block1: AdaResBlock<B>,
+    up2_block2: AdaResBlock<B>,
 
     // Output Head
     norm_out: GroupNorm<B>,
@@ -377,16 +378,16 @@ impl<B: Backend> UNet<B> {
             .with_padding(PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
 
-        let down1_block1 = SepAdaResBlock::new(device, c1, c1, cond_dim);
-        let down1_block2 = SepAdaResBlock::new(device, c1, c1, cond_dim);
+        let down1_block1 = AdaResBlock::new(device, c1, c1, cond_dim);
+        let down1_block2 = AdaResBlock::new(device, c1, c1, cond_dim);
 
         let downsample1 = Conv2dConfig::new([c1, c2], [3, 3])
             .with_stride([2, 2])
             .with_padding(PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
 
-        let down2_block1 = SepAdaResBlock::new(device, c2, c2, cond_dim);
-        let down2_block2 = SepAdaResBlock::new(device, c2, c2, cond_dim);
+        let down2_block1 = AdaResBlock::new(device, c2, c2, cond_dim);
+        let down2_block2 = AdaResBlock::new(device, c2, c2, cond_dim);
         let encoder_attn = MultiHeadSelfAttention::new(device, c2, 4);
 
         let downsample2 = Conv2dConfig::new([c2, c3], [3, 3])
@@ -401,15 +402,15 @@ impl<B: Backend> UNet<B> {
         let up1_conv = Conv2dConfig::new([c3, c2], [3, 3])
             .with_padding(PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
-        let up1_block1 = SepAdaResBlock::new(device, c2 * 2, c2, cond_dim);
-        let up1_block2 = SepAdaResBlock::new(device, c2, c2, cond_dim);
+        let up1_block1 = AdaResBlock::new(device, c2 * 2, c2, cond_dim);
+        let up1_block2 = AdaResBlock::new(device, c2, c2, cond_dim);
         let decoder_attn = MultiHeadSelfAttention::new(device, c2, 4);
 
         let up2_conv = Conv2dConfig::new([c2, c1], [3, 3])
             .with_padding(PaddingConfig2d::Explicit(1, 1, 1, 1))
             .init(device);
-        let up2_block1 = SepAdaResBlock::new(device, c1 * 2, c1, cond_dim);
-        let up2_block2 = SepAdaResBlock::new(device, c1, c1, cond_dim);
+        let up2_block1 = AdaResBlock::new(device, c1 * 2, c1, cond_dim);
+        let up2_block2 = AdaResBlock::new(device, c1, c1, cond_dim);
 
         let norm_out = GroupNormConfig::new(usize::min(8, c1), c1).init(device);
         let conv_out = Conv2dConfig::new([c1, 1], [3, 3])
@@ -533,9 +534,9 @@ mod tests {
         let device = Default::default();
         let unet = UNet::<Flex>::new(&device, 25, 32);
         let params = unet.num_params();
-        // ~1.13M parameters (~4.3 MB FP32), compact enough for mobile LTE WASM
+        // ~1.49M parameters (~5.98 MB FP32), compact enough for mobile LTE WASM
         assert!(
-            (900_000..1_350_000).contains(&params),
+            (900_000..1_750_000).contains(&params),
             "Unexpected parameter count: {params}"
         );
 
