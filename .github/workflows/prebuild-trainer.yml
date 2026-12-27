@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "GitHub pre-release tag to attach trainer-linux-x86_64-cu126.tar.gz"
+        description: "GitHub pre-release tag to attach trainer-linux-x86_64-cuda.tar.gz"
         required: false
         default: "colab-trainer-latest"
 
@@ -12,12 +12,12 @@ permissions:
   contents: write
 
 jobs:
-  prebuild-linux-cu126:
+  prebuild-linux-cuda:
     # Use ubuntu-22.04 (glibc 2.35) so binaries run cleanly on Google Colab (Ubuntu 22.04)
     # as well as newer Ubuntu 24.04+ Linux hosts.
     runs-on: ubuntu-22.04
     steps:
-      - name: Free disk space for LibTorch + Rust release build
+      - name: Free disk space for Rust release build
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
           df -h
@@ -31,27 +31,16 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2.9.3
 
-      - name: Download LibTorch 2.9.0+cu126
+      - name: Build rust trainer and eval binaries (--features cuda)
         run: |
-          curl -fL -o /tmp/libtorch.zip \
-            "https://download.pytorch.org/libtorch/cu126/libtorch-shared-with-deps-2.9.0%2Bcu126.zip"
-          unzip -q /tmp/libtorch.zip -d /tmp
-          rm -f /tmp/libtorch.zip
-          ls -la /tmp/libtorch/lib/libtorch_cuda.so
-
-      - name: Build rust trainer and eval binaries (--features tch)
-        env:
-          LIBTORCH: /tmp/libtorch
-          LD_LIBRARY_PATH: /tmp/libtorch/lib
-        run: |
-          cargo build --release --features tch --bin rust --bin eval
+          cargo build --release --features cuda --bin rust --bin eval
           ls -lh target/release/rust target/release/eval
 
-      - name: Package trainer-linux-x86_64-cu126.tar.gz
+      - name: Package trainer-linux-x86_64-cuda.tar.gz
         run: |
-          tar -czf trainer-linux-x86_64-cu126.tar.gz -C target/release rust eval
-          sha256sum trainer-linux-x86_64-cu126.tar.gz > trainer-linux-x86_64-cu126.tar.gz.sha256
-          ls -lh trainer-linux-x86_64-cu126.tar.gz
+          tar -czf trainer-linux-x86_64-cuda.tar.gz -C target/release rust eval
+          sha256sum trainer-linux-x86_64-cuda.tar.gz > trainer-linux-x86_64-cuda.tar.gz.sha256
+          ls -lh trainer-linux-x86_64-cuda.tar.gz
 
       - name: Publish prebuilt binaries to GitHub Pre-Release
         env:
@@ -60,14 +49,14 @@ jobs:
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              trainer-linux-x86_64-cu126.tar.gz \
-              trainer-linux-x86_64-cu126.tar.gz.sha256 \
+              trainer-linux-x86_64-cuda.tar.gz \
+              trainer-linux-x86_64-cuda.tar.gz.sha256 \
               --clobber
           else
             gh release create "$TAG" \
-              trainer-linux-x86_64-cu126.tar.gz \
-              trainer-linux-x86_64-cu126.tar.gz.sha256 \
+              trainer-linux-x86_64-cuda.tar.gz \
+              trainer-linux-x86_64-cuda.tar.gz.sha256 \
               --prerelease \
               --title "Colab Prebuilt Trainer ($TAG)" \
-              --notes "Prebuilt Linux x86_64 (glibc 2.35 / Ubuntu 22.04) \`rust\` + \`eval\` binaries linked against LibTorch 2.9.0+cu126 for fast Google Colab T4 training (built from commit \`${GITHUB_SHA}\`)."
+              --notes "Prebuilt Linux x86_64 (glibc 2.35 / Ubuntu 22.04) \`rust\` + \`eval\` binaries built with Burn's native CubeCL CUDA backend (\`--features cuda\`, no LibTorch required) for fast Google Colab T4 training (built from commit \`${GITHUB_SHA}\`)."
           fi
