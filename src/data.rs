@@ -12,6 +12,7 @@ pub struct MnistBatcher {
     allow_flip: bool,
     scheduler: std::sync::Arc<DDIMScheduler>,
     prediction_type: String, // "noise" (DDPM) or "velocity" (Flow Matching)
+    timestep_sampling: String, // "mixed" (75% logit-normal + 25% uniform), "uniform", or "logit-normal"
     num_classes: usize,
 }
 
@@ -24,8 +25,14 @@ impl MnistBatcher {
             allow_flip,
             scheduler,
             prediction_type,
+            timestep_sampling: "mixed".to_string(),
             num_classes,
         }
+    }
+
+    pub fn with_timestep_sampling(mut self, timestep_sampling: String) -> Self {
+        self.timestep_sampling = timestep_sampling;
+        self
     }
 }
 
@@ -108,19 +115,28 @@ impl<B: Backend> Batcher<B, MnistItem, MnistBatch<B>> for MnistBatcher {
 
         // 4. Sample timesteps and construct corrupted_images + target
         let (timesteps, corrupted_images, target) = if self.prediction_type == "velocity" {
-            // --- EDUCATIONAL: FLOW MATCHING WITH LOGIT-NORMAL TIMESTEP SAMPLING ---
-            // Instead of wasting equal capacity near pure clean data (t -> 0) and pure noise (t -> 1)
-            // where the straight-line velocity v_t = noise - x_0 is trivial, we sample continuous
-            // Logit-Normal time t = sigmoid(z), z ~ N(0, 1) (Esser et al., 2024) during training,
-            // concentrating gradient updates on the mid-trajectory stroke-formation regime.
+            // --- EDUCATIONAL: FLOW MATCHING TIMESTEP SAMPLING ---
+            // Pure Logit-Normal t = sigmoid(z), z ~ N(0, 1) (Esser et al., 2024) concentrates
+            // updates on mid-trajectory stroke formation, but starves t -> 0 where final stroke
+            // sharpening and background cleanup occur. Default "mixed" mode uses 75% Logit-Normal
+            // + 25% Uniform(0, 1) to keep mid-trajectory focus while preserving crisp endpoints.
             let mut t_floats = Vec::with_capacity(batch_size);
             for i in 0..batch_size {
                 let t_1000 = if self.is_training {
-                    let u1: f32 = rng.gen_range(1e-6..1.0);
-                    let u2: f32 = rng.gen_range(0.0..std::f32::consts::TAU);
-                    let z = (-2.0 * u1.ln()).sqrt() * u2.cos();
-                    let t_01 = 1.0 / (1.0 + (-z).exp());
-                    (t_01 * 1000.0).clamp(0.1, 999.9)
+                    let use_uniform = match self.timestep_sampling.as_str() {
+                        "uniform" => true,
+                        "logit-normal" => false,
+                        _ => rng.gen_bool(0.25), // "mixed" default: 25% uniform, 75% logit-normal
+                    };
+                    if use_uniform {
+                        rng.gen_range(0.1f32..999.9f32)
+                    } else {
+                        let u1: f32 = rng.gen_range(1e-6..1.0);
+                        let u2: f32 = rng.gen_range(0.0..std::f32::consts::TAU);
+                        let z = (-2.0 * u1.ln()).sqrt() * u2.cos();
+                        let t_01 = 1.0 / (1.0 + (-z).exp());
+                        (t_01 * 1000.0).clamp(0.1, 999.9)
+                    }
                 } else {
                     ((i as f32 + 0.5) / batch_size.max(1) as f32) * 1000.0
                 };
@@ -267,7 +283,8 @@ mod tests {
     #[test]
     fn test_logit_normal_velocity_timesteps() {
         let device = Default::default();
-        let batcher = MnistBatcher::new(true, false, "velocity".to_string(), 10);
+        let batcher = MnistBatcher::new(true, false, "velocity".to_string(), 10)
+            .with_timestep_sampling("logit-normal".to_string());
         let items: Vec<MnistItem> = (0..256)
             .map(|i| MnistItem {
                 image: [[0.5; 28]; 28],
@@ -288,5 +305,39 @@ mod tests {
             mid_count >= 145,
             "Expected Logit-Normal mid-trajectory concentration (>=145/256), got {mid_count}/256"
         );
+    }
+
+    #[test]
+    fn test_mixed_and_uniform_velocity_timesteps() {
+        let device = Default::default();
+        let make_items = |n: usize| -> Vec<MnistItem> {
+            (0..n)
+                .map(|i| MnistItem {
+                    image: [[0.5; 28]; 28],
+                    label: (i % 10) as u8,
+                })
+                .collect()
+        };
+
+        // Default "mixed" mode (75% logit-normal + 25% uniform) hits both tails and keeps mid focus
+        let mixed_batcher = MnistBatcher::new(true, false, "velocity".to_string(), 10);
+        let mixed_batch: MnistBatch<Flex> = mixed_batcher.batch(make_items(1024), &device);
+        let mixed_ts = mixed_batch.timesteps.into_data().into_vec::<f32>().unwrap();
+        assert!(mixed_ts.iter().all(|&t| t > 0.0 && t < 1000.0));
+        let low_tail = mixed_ts.iter().filter(|&&t| t < 50.0).count();
+        let high_tail = mixed_ts.iter().filter(|&&t| t > 950.0).count();
+        assert!(low_tail >= 3, "Expected mixed mode to cover t < 50 tail, got {low_tail}");
+        assert!(high_tail >= 3, "Expected mixed mode to cover t > 950 tail, got {high_tail}");
+
+        // Pure "uniform" mode spreads mass evenly across [0, 1000]
+        let uniform_batcher = MnistBatcher::new(true, false, "velocity".to_string(), 10)
+            .with_timestep_sampling("uniform".to_string());
+        let uniform_batch: MnistBatch<Flex> = uniform_batcher.batch(make_items(1024), &device);
+        let uniform_ts = uniform_batch.timesteps.into_data().into_vec::<f32>().unwrap();
+        assert!(uniform_ts.iter().all(|&t| t > 0.0 && t < 1000.0));
+        let u_low = uniform_ts.iter().filter(|&&t| t < 100.0).count();
+        let u_high = uniform_ts.iter().filter(|&&t| t > 900.0).count();
+        assert!(u_low >= 60, "Expected uniform mode t < 100 (~102/1024), got {u_low}");
+        assert!(u_high >= 60, "Expected uniform mode t > 900 (~102/1024), got {u_high}");
     }
 }

@@ -39,6 +39,8 @@ pub struct TrainingConfig {
     pub prediction_type: String,
     #[config(default = 0.999)]
     pub ema_decay: f32,
+    #[config(default = "String::from(\"mixed\")")]
+    pub timestep_sampling: String,
 }
 
 /// Runtime execution controls kept separate from `TrainingConfig` so `config.json`
@@ -391,9 +393,10 @@ pub fn train_with_options<B: AutodiffBackend, D1, D2>(
         };
 
     println!(
-        "Training Efficient U-Net v2 ({} params) | target={} | batch_size={} | peak_lr={:.5} | ema_decay={:.4} | total_steps={} ({} steps/epoch x {} epochs)",
+        "Training Efficient U-Net v2 ({} params) | target={} | t_sampling={} | batch_size={} | peak_lr={:.5} | ema_decay={:.4} | total_steps={} ({} steps/epoch x {} epochs)",
         ema_model.num_params(),
         config.prediction_type,
+        config.timestep_sampling,
         config.batch_size,
         config.learning_rate,
         config.ema_decay,
@@ -407,7 +410,8 @@ pub fn train_with_options<B: AutodiffBackend, D1, D2>(
         allow_horizontal_flip,
         config.prediction_type.clone(),
         num_classes,
-    );
+    )
+    .with_timestep_sampling(config.timestep_sampling.clone());
     let batcher_valid = MnistBatcher::new(
         false,
         false,

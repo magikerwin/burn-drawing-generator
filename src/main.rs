@@ -260,6 +260,18 @@ async fn main() {
         .and_then(|pos| args.get(pos + 1))
         .and_then(|s| s.parse::<f32>().ok());
 
+    let timestep_sampling_arg = args.iter()
+        .position(|arg| arg == "--timestep-sampling")
+        .and_then(|pos| args.get(pos + 1))
+        .map(|s| s.as_str());
+    if let Some(mode) = timestep_sampling_arg {
+        assert!(
+            matches!(mode, "mixed" | "uniform" | "logit-normal"),
+            "Invalid --timestep-sampling '{}': expected 'mixed', 'uniform', or 'logit-normal'",
+            mode
+        );
+    }
+
     let samples_per_class_arg = args.iter()
         .position(|arg| arg == "--samples-per-class")
         .and_then(|pos| args.get(pos + 1))
@@ -403,6 +415,9 @@ async fn main() {
         }
         if let Some(ema_decay) = ema_decay_arg {
             config.ema_decay = ema_decay;
+        }
+        if let Some(timestep_sampling) = timestep_sampling_arg {
+            config.timestep_sampling = timestep_sampling.to_string();
         }
 
         let run_options = TrainRunOptions {
